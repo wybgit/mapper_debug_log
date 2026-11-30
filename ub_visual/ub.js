@@ -222,26 +222,62 @@ function stageIndex(lines) {
   return grouped;
 }
 
-function showLogPage() {
+const LOG_HIGHLIGHTS = [
+  ["warning", String.raw`\b(?:fatal|error|failed|failure|exceeds|warn(?:ing)?|doesn't support)\b`],
+  ["success", String.raw`\bsuccess\b`],
+  ["memory", String.raw`\b(?:AllocInputBuf|AllocOutputBuf|PrintUbMemInfo|GetUbBufSizeFromBlockNode|total buffer size|CORE_RAM_TOTAL_SIZE|C1Pitch|m_isC1PitchInterval|m_c1PitchIntervalAlignBytes|reuseId)\b`],
+  ["tiling", String.raw`\b(?:fusion time|rowProdNumBase|bufIncreCnt|pieceNum|requiredLength|ConfigMultiRowProdBase|ConfigRingBufferInfo)\b`],
+  ["compute", String.raw`\b(?:VarchInstBase(?:Mmad|VsltcAfterCube|Dld|Dstr|Dtrans)|MMAD|VsltcAfterCube|cube out quant)\b`],
+];
+
+function highlightLog(row, value, keyword) {
+  const literal = keyword.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+  const alternatives = LOG_HIGHLIGHTS.map(([style, expression]) => "(?<" + style + ">" + expression + ")");
+  if (keyword) alternatives.unshift("(?<match>" + literal + ")");
+  const pattern = new RegExp(alternatives.join("|"), "gi");
+  let end = 0;
+  for (const hit of value.matchAll(pattern)) {
+    row.append(value.slice(end, hit.index));
+    const style = Object.keys(hit.groups).find(key => hit.groups[key] !== undefined);
+    addText(row, "mark", hit[0], "log-" + style);
+    end = hit.index + hit[0].length;
+  }
+  row.append(value.slice(end));
+}
+
+function showLogPage({preserveScroll = false} = {}) {
   const lines = stagedLines.get($("log-stage").value) || [];
   const from = logPage * LOG_PAGE;
   const shown = lines.slice(from, from + LOG_PAGE);
   const original = $("log-original");
+  const scrollTop = original.scrollTop;
+  const scrollLeft = original.scrollLeft;
+  const keyword = $("log-keyword").value.trim();
   original.replaceChildren();
   let current;
+  let previous = from > 0 ? lines[from - 1] : 0;
   for (const n of shown) {
-    const row = addText(original, "span", String(n).padStart(7) + "   " + (rawLines[n - 1] || " "), "log-line");
+    if (n > previous + 1) addText(original, "span", "… 原文 " + (previous + 1) + "–" + (n - 1) + " 行由阶段筛选隐藏 …", "log-line log-skipped");
+    const row = addText(original, "span", String(n).padStart(7) + "   ", "log-line");
+    highlightLog(row, rawLines[n - 1] ?? "", keyword);
     if (n === logTarget) {
       row.classList.add("current");
       current = row;
     }
+    previous = n;
+  }
+  const filtered = $("log-stage").value !== "all";
+  if (shown.length && filtered && from + shown.length === lines.length && previous < rawLines.length) {
+    addText(original, "span", "… 原文 " + (previous + 1) + "–" + rawLines.length + " 行由阶段筛选隐藏 …", "log-line log-skipped");
   }
   $("log-window").textContent = shown.length ? "原文第 " + shown[0] + "–" + shown.at(-1) +
-    " 行 · 当前阶段共 " + lines.length + " 行" : "当前阶段没有记录。";
+    " 行 · 本页显示 " + shown.length + " 行 · 当前视图共 " + lines.length + " 行" +
+    (filtered ? " · 原始日志共 " + rawLines.length + " 行，行号保留原值" : " · 原始日志完整分页") : "当前阶段没有记录。";
   $("log-prev").disabled = logPage === 0;
   $("log-next").disabled = from + LOG_PAGE >= lines.length;
-  original.scrollTop = 0;
-  current?.scrollIntoView({block: "center"});
+  original.scrollTop = preserveScroll ? scrollTop : 0;
+  original.scrollLeft = preserveScroll ? scrollLeft : 0;
+  if (!preserveScroll) current?.scrollIntoView({block: "center"});
 }
 
 function openOriginal(line) {
@@ -457,6 +493,59 @@ function recordLayout(record) {
     return item.dtype === "S8" && bytes > 0 && item.c1 > 0 && item.pitch >= bytes &&
       item.rowPitch === item.c1 * item.pitch && item.h * item.rowPitch === record.end - record.start;
   });
+}
+
+function showCompute(id, layouts) {
+  const panel = $("compute");
+  panel.replaceChildren();
+  const name = operators.names.get(id);
+  const blocks = operators.instructions.get(name) || [];
+  if (!Number.isInteger(id) || !blocks.length) {
+    addText(panel, "p", Number.isInteger(id) ? "当前日志没有该算子的指令生成段。" : "选择单个算子查看指令。");
+    return;
+  }
+  addText(panel, "p", name + " · 按编译日志行号排列。每行等高，表示指令生成事件。板端耗时、并行和等待需运行时 trace。");
+  const label = addText(panel, "label", "指令生成段");
+  const select = addText(label, "select", "");
+  blocks.forEach((block, i) => select.add(new Option("第 " + (i + 1) + " 段 · 原文 L" + block.line, i)));
+  const detail = addText(panel, "div", "");
+  const labels = {MMAD:"矩阵乘加", VSLTCAFTERCUBE:"Cube 输出后的向量处理", DLD:"加载", DSTR:"写回", DTRANS:"搬运"};
+  const lane = kind => kind === "MMAD" ? 1 : kind.startsWith("V") ? 2 : 0;
+  function display() {
+    detail.replaceChildren();
+    const block = blocks[Number(select.value)];
+    originalButton(detail, block.line, "查看指令生成段原文");
+    const counts = [0, 0, 0];
+    for (const event of block.events) counts[lane(event.kind)]++;
+    if (!block.events.length) {
+      addText(detail, "p", "该段没有可识别的 Cube、Vector 或搬运指令。");
+      return;
+    }
+    const wrapper = addText(detail, "div", "", "table-scroll compute-scroll");
+    const table = addText(wrapper, "table", "", "compute-table");
+    const head = table.createTHead().insertRow();
+    for (const [index, title] of ["日志行", "数据搬运", "Cube", "Vector"].entries()) {
+      addText(head, "th", title + (index ? " · " + counts[index - 1] + " 条" : ""));
+    }
+    const body = table.createTBody();
+    for (const event of block.events) {
+      const row = body.insertRow();
+      row.insertCell().textContent = "L" + event.line;
+      const cells = counts.map(() => row.insertCell());
+      const cell = cells[lane(event.kind)];
+      cell.className = ["compute-move", "compute-cube", "compute-vector"][lane(event.kind)];
+      originalButton(cell, event.line, labels[event.kind] ? labels[event.kind] + " · " + event.kind : event.kind);
+    }
+  }
+  select.onchange = display;
+  display();
+  for (const [record, layout] of layouts) {
+    const gap = layout.pitch - layout.w * layout.c0;
+    const row = addText(panel, "p", "当前分配记录的输出 [" + hex(record.start) + ", " + hex(record.end) +
+      ") · C1Pitch " + layout.pitch + " B · 每块间隙 " + gap + " B。");
+    const jump = addText(row, "button", gap ? "定位首个 UB 间隙" : "定位输出缓冲区");
+    jump.onclick = () => selectRam(record.start + (gap ? layout.w * layout.c0 : 0), true);
+  }
 }
 
 function showEvidence(id, layouts) {
@@ -737,6 +826,7 @@ function render() {
   renderReuse(scoped ? [] : records, scoped);
   const layouts = new Map(records.map(record => [record, recordLayout(record)]).filter(([, item]) => item));
   showEvidence(opId, layouts);
+  showCompute(opId, layouts);
   showGaps(layouts);
   showTiling(opId, frame);
   const scope = scoped ? (operators.names.get(opId) || "算子 #" + opId) : "全部算子";
@@ -933,6 +1023,7 @@ if (typeof module !== "undefined") {
   });
   LOG_STAGES.forEach(([value, label]) => $("log-stage").add(new Option(label, value)));
   $("log-stage").onchange = () => { logPage = 0; logTarget = null; showLogPage(); };
+  $("log-keyword").oninput = () => { if (stagedLines) showLogPage({preserveScroll: true}); };
   $("log-prev").onclick = () => { logPage--; showLogPage(); };
   $("log-next").onclick = () => { logPage++; showLogPage(); };
   $("download-ub").onclick = downloadUb;

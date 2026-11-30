@@ -36,6 +36,9 @@ dialog{width:min(1100px,95vw);max-height:92vh;border:1px solid var(--line);borde
 .overlap{--fill:repeating-linear-gradient(45deg,#dfd7ec 0 4px,#bdaccd 4px 8px)}.ram-word.overlap,.byte.overlap{background:var(--fill)}
 .reuse-track{width:100%;height:24px;margin:8px 0}.reuse-track i{background:#835ac1}.net-graph{overflow:auto;margin:8px 0}.net-graph canvas{display:block}.network-file{margin:8px 0}
 .net-graph{max-height:560px}.net-graph canvas{max-width:100%;height:auto}
+.compute-scroll{max-height:440px}.compute-table thead{position:sticky;top:0}.compute-table td{width:29%}.compute-table td:first-child{width:13%;font-family:var(--mono)}.compute-move{background:#e0eef9}.compute-cube{background:#e9def5}.compute-vector{background:#d9f0e9}
+.log-skipped{color:#526773;background:#e5edf1}.log-line mark{color:inherit;border-radius:3px}.log-line .log-warning{background:#ffd8ce;color:#802514}.log-line .log-success{background:#cdeee0;color:#005744}.log-line .log-technical{background:#dce7fa;color:#263d70}.log-line .log-match{background:#ffe27e;color:#402a02;outline:1px solid #a16d00}
+.log-key{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;font-size:13px}.log-key mark{padding:1px 5px;border-radius:3px}.log-warning{background:#ffd8ce;color:#802514}.log-success{background:#cdeee0;color:#005744}.log-memory{background:#dce7fa;color:#263d70}.log-tiling{background:#ece0fa;color:#562d80}.log-compute{background:#d3edf1;color:#174e59}
 </style>
 <script defer src="operators.js"></script><script defer src="ub.js"></script><script defer src="convert.js"></script>
 </head>
@@ -60,7 +63,7 @@ dialog{width:min(1100px,95vw);max-height:92vh;border:1px solid var(--line);borde
   </section>
   <section class="panel" id="allocation" hidden>
     <div class="section-head"><div><h2>UB 空间</h2><p id="ub-scope"></p></div><nav class="switches" aria-label="算子分析视图">
-    <button data-view="map" aria-pressed="true">空间图</button><button data-view="buffers" aria-pressed="false">缓冲区明细</button><button data-view="tiles" aria-pressed="false">Tiling 切块</button></nav></div>
+    <button data-view="map" aria-pressed="true">空间图</button><button data-view="buffers" aria-pressed="false">缓冲区明细</button><button data-view="tiles" aria-pressed="false">Tiling 切块</button><button data-view="compute" aria-pressed="false">Cube / Vector</button></nav></div>
     <div id="map-view" data-view-panel="map"><div class="actions"><button id="download-ub">下载 UB 图（PNG）</button></div>
       <nav class="levels" aria-label="UB 放大层级"><button data-level="ub" aria-pressed="true">整个 UB</button><span>›</span><button data-level="bg" aria-pressed="false">单个 BG</button></nav>
       <div data-level-panel="ub"><div class="chart-head"><h3>整块 UB 的地址分布</h3><small>8 BG × 128 KiB</small></div>
@@ -73,10 +76,11 @@ dialog{width:min(1100px,95vw);max-height:92vh;border:1px solid var(--line);borde
     </div>
     <div data-view-panel="buffers" hidden><h3>缓冲区地址明细</h3><div id="reuse-map"></div><p>每行共用同一地址轴，竖线分隔 8 个 BG，重叠地址分行显示。结束地址不含末端。点击类型定位到存储格，点击行号核对日志。</p><div class="table-scroll" tabindex="0"><table>
     <thead><tr><th>UB 地址分布<br>0 至 1 MiB</th><th>类型</th><th>算子</th><th>起始地址</th><th>结束地址</th><th>大小</th><th>BG</th><th>复用</th><th>分配原文</th></tr></thead><tbody id="records"></tbody></table></div></div>
+    <div data-view-panel="compute" hidden><h3>Cube / Vector 指令生成</h3><div id="compute"></div></div>
     <div data-view-panel="tiles" hidden><div id="tiling-panel"><h3>算子切块方案</h3><div id="tiling"></div></div><p id="tiling-empty" hidden>请选择单个算子查看切块。</p></div>
   </section>
 </section>
 <dialog id="log-dialog"><div class="section-head"><h2>Mapper Debug 日志原文</h2><form method="dialog"><button>关闭</button></form></div>
-  <div class="log-tools"><label>日志阶段<select id="log-stage"></select></label><form id="jump-form"><label>原文行号<input id="jump-line" type="number" min="1" required></label><button>跳转</button></form><div class="actions"><button id="log-prev" type="button">上一段</button><button id="log-next" type="button">下一段</button></div></div><p id="log-window"></p><pre id="log-original"></pre></dialog>
+  <div class="log-tools"><label>日志阶段<select id="log-stage"></select></label><form id="jump-form"><label>原文行号<input id="jump-line" type="number" min="1" required></label><button>跳转</button></form><div class="actions"><button id="log-prev" type="button">上一段</button><button id="log-next" type="button">下一段</button></div></div><label>关键词高亮（当前页）<input id="log-keyword" type="search" maxlength="120" placeholder="例如 C1Pitch、MMAD 或 0x2000"></label><p class="log-key"><mark class="log-warning">失败 / 告警</mark> <mark class="log-success">成功</mark> <mark class="log-memory">UB / 容量</mark> <mark class="log-tiling">切块 / 融合</mark> <mark class="log-compute">计算 / 搬运</mark></p><p id="log-window"></p><pre id="log-original"></pre></dialog>
 </main>
 </body></html>

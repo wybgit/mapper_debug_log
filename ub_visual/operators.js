@@ -111,7 +111,7 @@ function parseOperators(lines) {
       }
     }
     if ((match = text.match(/\[GenInstForBlock\]\[\d+\].*begin \[(.+)\] instruction generating/))) {
-      block = {name: match[1], line, kinds: new Map(), pipes: new Set()};
+      block = {name: match[1], line, kinds: new Map(), pipes: new Set(), events: []};
     } else if (block && /\[GenInstForBlock\]\[\d+\].*end \[.+\] instruction generating/.test(text)) {
       const blocks = instructions.get(block.name) || [];
       blocks.push(block);
@@ -120,6 +120,7 @@ function parseOperators(lines) {
     } else if (block && (match = text.match(/\[VarchInstBase(Mmad|Dld|Dstr|Dtrans|Vadd|Vmul|Vmad|Vcomb|VsltcAfterCube|Vsltc|Vmax|Vmin)\]/i))) {
       const kind = match[1].toUpperCase();
       if (!block.kinds.has(kind)) block.kinds.set(kind, line);
+      block.events.push({kind, line});
     } else if (block && (match = text.match(/\[GetGplpSize\].*pipeType\[(\d+)\] is \[(\d+)\]/))) {
       if (+match[2] > 0) block.pipes.add(+match[1]);
     }
