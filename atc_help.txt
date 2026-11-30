@@ -1,0 +1,174 @@
+Mapper Version 1.1.0.0_B010 (PICO_1.1) 2412191446d3b7964(CPU) (INST_5.0.7)
+  --all_batch_quant_together_enable
+    all batch quant together enable, [0, 1], default 1.
+  --batch_num
+    batch number for batch layer, [0, 256], default 16.
+  --bit_compact_layer
+    bit compact by layer name.
+  --check_report
+    check report output file path.
+  --compile_mode
+    quantize data type. 0: A8W8(Data and weight are quantized by 8bit), 1: A16W8(Data is quantized by 16bit, weight is quantized by 8bit), 2: Reserved, 3: Reserved, 4: Reserved, 5: A8W8 CubeOnly + FP16 Vector, 6: A16W8 CubeOnly + FP16 Vector.
+  --custom_ops_lib
+    custom ops library path.
+  --cutoff_layer
+    cutoff net by layer name.
+  --detection_out_accuracy
+    whether high accuracy for RPN detection output layer, 0: disable, 1: enable.
+  --dump_data
+    ATC dump data option, [0, 31], default: 0.
+    0: none
+    1: mapper quant(quant->dequant->forward), protobuf binary format
+    2: mapper simulate(quant->forward->dequant), protobuf binary format
+    4: other debug file(calibration, weight, om param)
+    8: mapper quant(quant->dequant->forward), txt format
+    16: mapper simulate(quant->forward->dequant), txt format
+    Eg: value 3 is equal to 1|2, means enable 1(mapper quant) and 2(mapper simulate).
+  --dump_mode
+    whether dump json with shpae information. 0: disable, 1: enable, default 0.
+  --dynamic_image_size
+    dynamic input size, format: h, w; h, w; h, w. support [2, 100] groups. H and w should be in [1, 16384].
+  --forward_quantization_option
+    atc calibration forward quantization option. [0, 3].
+    0: mapper forward without quantized-dequantized
+    1: mapper forward with data quantized-dequantized
+    2: mapper forward with weight quantized-dequantized
+    3: mapper forward with data and weight quantized-dequantized
+  --framework
+    the framework of input model, 0: caffe, 5: onnx, default 0.
+  --fusion_switch_file
+    detail config of net optimize.
+  --generate_anchors_file
+    generate anchors file for RPN layer.
+  --gfpq_param_file
+    GFPQ(Grouped Floating Point Quantization) param file.
+  --high_precision_layer
+    op_name0;op_name1;op_name2
+
+  --hwts_jump_option
+    hwts jump option, [0, 1]. 0: busy_jump, 1: release_jump, default 0.
+  --hwts_preemption_enable
+    whether enable HWTS preemtion, [0, 1], default 0
+  --image_data_bits
+    input raw image data bits.
+  --image_height
+    image height, [1, 4096], default 1.
+  --image_list
+    image list file for calibration.
+  --image_report_bit
+    output image report bit.
+  --image_report_name
+    image report name.
+  --image_report_type
+    output image report type.
+  --image_width
+    image width, [1, 4096], default 1.
+  --inout_mem_reuse_mode
+    mode of inout mem reused by workbuf, [0,4], defalut 0.
+    0 : input mem not continuous, output mem not continuous
+    1 : input mem continuous, output memory not continuous
+    2 : input mem not continuous, output mem continuous
+    3 : input mem continuous, output mem continuous
+    4 : input and output mem continuous.
+  --inout_mem_reuse_name
+    specify input mem that can be reused by workbuf if input mem not continuous;specify output mem that can be reused by workbuf if output mem not continuous.format:inputName1;inputName2;outputName1;outputName2
+  --input_channel_order_enable
+    aipp channel order disable: OFF.
+  --input_crop_enable
+    aipp crop disable. OFF.
+  --input_csc_enable
+    aipp csc disable: OFF. 
+  --input_format
+    the format of input data, {NCHW}, default: NCHW
+  --input_padding_enable
+    aipp preprocess disable. OFF.
+  --input_padding_info
+    aipp input padding info
+  --input_preprocess_enable
+    aipp preprocess disable. OFF.
+  --input_resize_enable
+    aipp resize disable. OFF.
+  --input_shape
+    the shape of input data.
+  --input_type
+    input data type, value format: "op_name0:data_type0;op_name1:data_type1"
+    data type support: {FP16, FP32, INT16, INT8, S16, S8, U16, U8, UINT16, UINT8}, default FP32.
+  --insert_op_conf
+    aipp configuration file
+  --internal_stride
+    Read/Write DDR memory align bytes. {16, 32, 64, 128, 256}, default 16.
+  --is_precheck
+    whether precheck model is support to convert to om. [0, 1], default 0.
+  --json
+    output json file path
+  --layer_fusion_enable
+    layer fusion enable, [0, 1], default 1.
+  --layer_m2m_enable
+    layer m2m enable, default 1.
+  --layer_m2m_no_event_enable
+    layer m2m no event enable, default 1.
+  --log_level
+    log level, [0,3], 0: must, 1: interface, 2: module, 3: function.
+  --low_score_threshold
+    RPN low score threshold, [0, 1), default 0.5.
+  --max_roi_frame_cnt
+    max roi frame count, [1,2048], default 300.
+  --min_height
+    RPN filter layer min height, [1, 4096], default 1.
+  --min_width
+    RPN filter layer min width, [1, 4096], default 1.
+  --mode
+    atc run mode, {0, 1, 3}, 0: convert model to om, 1: dump model to json, 3: check model.
+  --model
+    input model file.
+  --net_optimize_enable
+    whether do net optimize, [0, 1], default 1.
+  --nms_threshold
+    RPN nms threshold, [0, 1), default 0.75.
+  --om
+    output om file path.
+  --online_model_type
+    om type, [0,7], default 1.
+    0: release
+    1: debug with layer information for simulate
+    2: debug with layer begin/end flag for profile
+    3: debug with layer information and layer begin/end flag
+    4: debug with layer trap for data dump
+    5: debug with layer information and layer trap
+    6: debug with layer begin/end flag and layer trap
+    7: debug with layer information, layer begin/end flag and layer trap
+  --out_nodes
+    out nodes, value format: "op_name0:output_index;op_name1:output_index"
+  --output
+    output om path and filename.
+  --output_reorder
+    output reorder enable, default 1.
+  --output_rgb_order
+    channel order before output image.
+  --output_type
+    output data type, value format: "data_type" or "op_name:output_index:data_type"
+    data type support: {FP16, FP32, INT16, INT8, S16, S8, U16, U8, UINT16, UINT8}, default FP32.
+  --quant_mode
+    quant mode. 0: LINEAR_QUANT (Data and weight all use linear quant to quant). 1: DATA_IFMR + WEIGHT_ARQ (Data use ifmr to quant and weight use arq to quant). 
+  --recurrent_cont
+    whether is continuous mode, [1], default 1.
+  --recurrent_max_total_t
+    recurrent max total t for tmp buffer, [1,1024], default 1024.
+  --recurrent_tmax
+    recurrent t max size for input data, [1,1024], default 1024.
+  --save_original_model
+    whether save original model, {flase, true}, default false.
+  --soc_version
+    soc version, {Hi3516DV500, Hi3519DV500}, default Hi3516DV500.
+  --tiling_cube_l0c_priority_enable
+    enable tiling l0C for cube is preferred, default 1.
+  --use_class_id
+    whether RPN use class id, [0, 1], default 1.
+  --version
+    display atc version.
+  --weight
+    weight file path.
+  --weight_cmp_ratio
+    the ratio of dld weight compression, [0, 1], default 0.
+  --weight_quant_per_channel
+    whether weight quantized per channel. 0: disable, 1: enable, default 1.
