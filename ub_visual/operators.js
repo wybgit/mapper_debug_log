@@ -2,7 +2,7 @@
 
 function parseOperators(lines) {
   const names = new Map(), estimates = new Map(), layouts = new Map(), instructions = new Map();
-  const tiling = new Map(), spatial = new Map(), outputBuffers = new Map();
+  const tiling = new Map(), spatial = new Map(), referenceShapes = new Map();
   const candidateTiles = new Map();
   const attempts = [];
   let attempt, direction, port, bufferNode, bufferKind;
@@ -37,13 +37,10 @@ function parseOperators(lines) {
         attempt.limitLine = line;
       }
     }
-    if ((match = text.match(/\[PrintUbMemInfo\]\[4233\] node: (\d+), name: (.+)\.$/))) {
+    if ((match = text.match(/\[PrintUbMemInfo\]\[\d+\] node: (\d+), name: (.+?)\.?\s*$/))) {
       names.set(+match[1], match[2]);
     } else if ((match = text.match(/\[GetC1IntervalAlignBytesInner\].* node (\d+) c0 (\d+) cubeCyclePerCell (\d+), vectorCyclePerCell (\d+)/))) {
       estimates.set(+match[1], {line, c0: +match[2], cube: +match[3], vector: +match[4]});
-    }
-    if ((match = text.match(/\[PrintUbMemInfo\].* outputBuf:\s+m2m: \d+, ddr: 0, addr: (0x[\da-f]+), size: (0x[\da-f]+), producerId: (\d+)/i))) {
-      outputBuffers.set(+match[3], {start: +match[1], end: +match[1] + +match[2], line});
     }
     if ((match = text.match(/\[PrintInfo\].*Layer\[(.+)\]:nNormal=\[(\d+)\] nNormalNum=\[(\d+)\] nLast=\[(\d+)\]/))) {
       tiling.set(match[1], {line, length: +match[2], count: +match[3], tail: +match[4]});
@@ -85,29 +82,43 @@ function parseOperators(lines) {
       (axis.rawParts ??= []).push(part);
       if (part.count > 0 && part.length > 0) axis.parts.push(part);
     }
-    if ((match = text.match(/\[AllocInputBuf\].*node (\d+) input buffer \d+ use node (\d+) output buffer, curShape5D/))) {
-      layout = {line, consumer: +match[1], producer: +match[2], buffer: outputBuffers.get(+match[2])};
+    if ((match = text.match(/\[AllocInputBuf\].*node (\d+) input buffer (\d+) use node (\d+) output buffer, curShape5D/))) {
+      layout = {line, consumer: +match[1], port: +match[2], producer: +match[3]};
+    } else if ((match = text.match(/\[PrintNode5DShapes\]\[\d+\] node (\d+) (\w+Shape5D\w*) (\d+):/))) {
+      layout = {line, producer: +match[1], path: match[2], port: +match[3]};
+    } else if (layout && !layout.path && (match = text.match(/\[PrintUbMemInfo\]\[\d+\] inputBuf:\s+m2m: \d+, ddr: 0, addr: (0x[\da-f]+), size: (0x[\da-f]+), producerId: (\d+)/i))) {
+      if (layout.ub && layout.producer === +match[3] && +match[2] > 0) {
+        layout.buffer = {start: +match[1], end: +match[1] + +match[2], line};
+        const records = layouts.get(layout.producer) || [];
+        records.push(layout);
+        layouts.set(layout.producer, records);
+      }
+      layout = null;
     } else if (layout && text.startsWith("[")) {
       layout = null;
     } else if (layout) {
-      if ((match = text.match(/^\(m_(c1|h|w|c0),\s*\w+\)\s*:\s*(0x[\da-f]+),\s*(0x[\da-f]+)/i))) {
+      if ((match = text.match(/^\s*\(m_(n|c1|h|w|c0),\s*\w+\)\s*:\s*(0x[\da-f]+),\s*(0x[\da-f]+)/i))) {
         layout[match[1]] = +match[2];
-        if (match[1] === "c1") layout.pitch = +match[3];
-        if (match[1] === "h") layout.rowPitch = +match[3];
+        const field = {n:"batchPitch", c1:"pitch", h:"rowPitch", w:"pixelPitch", c0:"elementPitch"}[match[1]];
+        layout[field] = +match[3];
       } else if ((match = text.match(/^m_isUb\s*:\s*(\d+)/))) {
         layout.ub = match[1] === "1";
       } else if ((match = text.match(/^m_dataType\s*:\s*(\w+)/))) {
         layout.dtype = match[1];
+      } else if ((match = text.match(/^m_axisOrder\s*:\s*(\w+)/))) {
+        layout.axisOrder = match[1];
+      } else if ((match = text.match(/^m_(cTail|c0Start)\s*:\s*(0x[\da-f]+)/i))) {
+        layout[match[1]] = +match[2];
       } else if ((match = text.match(/^m_isC1PitchInterval\s*:\s*(\d+)/))) {
         layout.interval = match[1] === "1";
       } else if ((match = text.match(/^m_c1PitchIntervalAlignBytes\s*:\s*([\da-f]+)/i))) {
         layout.alignment = parseInt(match[1], 16);
-        if (layout.ub && Number.isInteger(layout.pitch)) {
-          const records = layouts.get(layout.producer) || [];
+        if (layout.path) {
+          const records = referenceShapes.get(layout.producer) || [];
           records.push(layout);
-          layouts.set(layout.producer, records);
+          referenceShapes.set(layout.producer, records);
+          layout = null;
         }
-        layout = null;
       }
     }
     if ((match = text.match(/\[GenInstForBlock\]\[\d+\].*begin \[(.+)\] instruction generating/))) {
@@ -125,7 +136,7 @@ function parseOperators(lines) {
       if (+match[2] > 0) block.pipes.add(+match[1]);
     }
   }
-  return {names, estimates, layouts, instructions, tiling, spatial, candidateTiles, attempts};
+  return {names, estimates, layouts, referenceShapes, instructions, tiling, spatial, candidateTiles, attempts};
 }
 
 if (typeof module !== "undefined") module.exports = {parseOperators};

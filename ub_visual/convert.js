@@ -56,6 +56,8 @@ async function requestAnalysis(message, getSource) {
     download.hidden = false;
     $("debug-open").hidden = false;
     $("network-panel").open = false;
+    $("source-picker").hidden = true;
+    $("source-change").setAttribute("aria-expanded", "false");
     setStatus(item.note || "");
   } catch (error) {
     if (id === requestId) setStatus(error.message + ($("workspace").hidden ? "" : " 下方保留上次解析结果。"), true);
@@ -76,6 +78,11 @@ function importLog(file) {
 $("log").onchange = event => {
   importLog(event.target.files[0]);
   event.target.value = "";
+};
+$("source-change").onclick = () => {
+  const picker = $("source-picker");
+  picker.hidden = !picker.hidden;
+  $("source-change").setAttribute("aria-expanded", String(!picker.hidden));
 };
 const drop = $("drop-zone");
 for (const type of ["dragover", "dragleave", "drop"]) {

@@ -44,7 +44,10 @@ function parseLog(lines) {
     } else if (bankFrame && bank === 7 && (match = text.match(/\[PrintMem\]\[\d+\] ub total use size: (0x[\da-f]+), rate: ([\d.]+)/i))) {
       bankFrame.used = +match[1];
       bankFrame.rate = parseFloat(match[2]);
-      if (bankFrame.banks.filter(Boolean).length === 8) frames.push(bankFrame);
+      if (bankFrame.banks.filter(Boolean).length === 8) {
+        bankFrame.endLine = line;
+        frames.push(bankFrame);
+      }
       bankFrame = null;
     }
 
@@ -67,8 +70,10 @@ function parseLog(lines) {
       }
     } else if (nodeFrame && last && (match = text.match(/\[PrintUbMemInfo\]\[\d+\] \w+Buf:\s+consumerId: (\d+)/))) {
       last.consumers.push(+match[1]);
-    } else if (nodeFrame && /\[PrintUbMemInfo\]\[\d+\] free space size:/.test(text)) {
-      if (nodeFrame.records.length) frames.push(nodeFrame);
+    } else if (nodeFrame && (match = text.match(/\[PrintUbMemInfo\]\[\d+\] free space size:\s*(\d+)/))) {
+      nodeFrame.free = +match[1];
+      nodeFrame.endLine = line;
+      frames.push(nodeFrame);
       nodeFrame = null;
     }
   }
@@ -84,7 +89,7 @@ function groupRecords(records) {
     if (!unique.has(key)) unique.set(key, {...entry, refs: []});
     const group = unique.get(key);
     group.refs.push(entry);
-    if (entry.type === "output") Object.assign(group, {type: entry.type, node: entry.node, line: entry.line});
+    if (entry.type === "output") Object.assign(group, {type: entry.type, node: entry.node, line: entry.line, consumers: entry.consumers});
   }
   return [...unique.values()].sort((a, b) => a.start - b.start || a.end - b.end);
 }
@@ -118,20 +123,21 @@ function splitBank(records, index) {
 }
 
 const frameSelect = typeof document === "undefined" ? null : $("frame");
-let frames = [], source, selected;
+let frames = [], source, selected, operatorId, tilingSelection;
 let operators, activeFrame, rawLines;
 
 function describe(frame) {
-  if (frame.kind === "node") return (frame.m2m ? "M2M 选择后的节点记录" : "节点分配记录") + " · L" + frame.line;
+  if (frame.kind === "node") return (frame.m2m ? "M2M 选择后的节点记录" : "节点分配记录") +
+    (frame.records.length ? "" : "（未列出 UB 地址）") + " · L" + frame.line;
   const round = frame.round;
   return (round ? "融合尝试 " + round.id + " · 行积 " + round.rows + " · 增量 " + round.increment +
     (round.success ? " · 成功" : "") : "Bank 分配快照") + " · " + kib(frame.used) + " · L" + frame.line;
 }
 
 function analyzeText(text) {
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r\n|\n|\r/);
   if (lines.at(-1) === "") lines.pop();
-  const numbered = lines.map((value, i) => [i + 1, value]);
+  const numbered = lines.map((value, i) => [i + 1, i ? value : value.replace(/^\uFEFF/, "")]);
   return {lines, frames: parseLog(numbered), operators: parseOperators(numbered), stages: stageIndex(numbered)};
 }
 
@@ -147,17 +153,22 @@ function load(sample, parsed) {
   frameSelect.replaceChildren();
   frames.forEach((frame, index) => frameSelect.add(new Option(describe(frame), index)));
   frameSelect.disabled = !frames.length;
-  const match = frames.findIndex(frame => frame.kind === "bank" && frame.round?.success &&
+  const match = frames.findLastIndex(frame => frame.kind === "bank" && frame.round?.success &&
     sample.rate != null && Math.abs(frame.rate - sample.rate) < 0.000002);
-  const finalNode = frames.reduce((index, frame, i) => frame.kind === "node" && frame.m2m ? i : index, -1);
+  const finalNode = frames.findLastIndex(frame => frame.kind === "node");
   frameSelect.value = String(match >= 0 ? match : finalNode >= 0 ? finalNode : frames.length - 1);
+  if (!frames.length) frameSelect.add(new Option("未找到完整分配快照", ""));
   $("source-path").textContent = sample.path;
   $("import-status").textContent = rawLines.length.toLocaleString("zh-CN") + " 行 · " + (frames.length ? frames.length + " 份 UB 分配记录" : "未找到完整的 UB 分配记录。可查看日志原文，或导入 log_level=3 的 mapper_debug.log。");
   selected = null;
+  operatorId = null;
+  tilingSelection = null;
+  $("op-search").value = "";
+  $("log-keyword").value = "";
+  logMatches = [];
+  closeLog();
   $("workspace").hidden = false;
-  $("operator").replaceChildren();
   switchView("map");
-  switchLevel("ub");
   updateOperators();
 }
 
@@ -169,17 +180,37 @@ function addText(parent, tag, value, className) {
   return el;
 }
 
+function listOperators() {
+  const select = $("operator");
+  const nodes = new Map(operators.names);
+  for (const frame of frames) for (const record of frame.records) {
+    if (!nodes.has(record.node)) nodes.set(record.node, "节点 #" + record.node);
+  }
+  for (const name of operators.instructions.keys()) {
+    if (![...nodes.values()].includes(name)) nodes.set("inst:" + name, name);
+  }
+  const query = $("op-search").value.trim().toLowerCase();
+  const available = new Set(activeFrame?.records.map(record => record.node) || []);
+  const ordered = [...nodes].sort(([a],[b]) => typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b)));
+  if (operatorId === null) {
+    const earlier = frames.findLast(frame => frame.records.length)?.records[0]?.node;
+    operatorId = String(available.values().next().value ?? earlier ?? ordered[0]?.[0] ?? "all");
+  }
+  select.replaceChildren();
+  select.add(new Option("全部算子", "all"));
+  for (const [id, name] of ordered) {
+    const text = name + (typeof id === "number" ? " · #" + id : "");
+    if (query && !text.toLowerCase().includes(query) && String(id) !== operatorId) continue;
+    select.add(new Option(text + (activeFrame && !available.has(id) ? " · 未列地址" : ""), String(id)));
+  }
+  select.value = operatorId;
+}
+
 function updateOperators() {
   activeFrame = frameSelect.disabled ? null : frames[Number(frameSelect.value)];
-  const select = $("operator");
-  const previousOperator = select.value || "none";
-  select.replaceChildren();
-  const nodes = [...new Set(activeFrame?.records.map(record => record.node) || [])].sort((a, b) => a - b);
-  for (const id of nodes) select.add(new Option((operators.names.get(id) || "节点") + " · #" + id, String(id)));
-  if (nodes.length) select.add(new Option("全部算子", "all"));
-  if (nodes.includes(Number(previousOperator))) select.value = previousOperator;
-  select.disabled = !nodes.length;
+  listOperators();
   selected = null;
+  tilingSelection = null;
   render();
 }
 
@@ -197,7 +228,7 @@ const LOG_STAGES = [
   ["instructions", "指令生成"],
   ["parameters", "参数与 OM 生成"],
 ];
-let stagedLines, logPage = 0, logTarget = null;
+let stagedLines, logStart = 0, logTarget = null, logMatches = [], logTrigger;
 let ramRecords = [], ramLayouts = new Map(), selectedWord = 0;
 const LOG_PAGE = 140;
 const RAM_WORD = 8, RAM_COUNT = 16, RAM_DEPTH = 1024;
@@ -247,7 +278,7 @@ function highlightLog(row, value, keyword) {
 
 function showLogPage({preserveScroll = false} = {}) {
   const lines = stagedLines.get($("log-stage").value) || [];
-  const from = logPage * LOG_PAGE;
+  const from = logStart;
   const shown = lines.slice(from, from + LOG_PAGE);
   const original = $("log-original");
   const scrollTop = original.scrollTop;
@@ -273,11 +304,12 @@ function showLogPage({preserveScroll = false} = {}) {
   $("log-window").textContent = shown.length ? "原文第 " + shown[0] + "–" + shown.at(-1) +
     " 行 · 本页显示 " + shown.length + " 行 · 当前视图共 " + lines.length + " 行" +
     (filtered ? " · 原始日志共 " + rawLines.length + " 行，行号保留原值" : " · 原始日志完整分页") : "当前阶段没有记录。";
-  $("log-prev").disabled = logPage === 0;
+  $("log-prev").disabled = from === 0;
   $("log-next").disabled = from + LOG_PAGE >= lines.length;
   original.scrollTop = preserveScroll ? scrollTop : 0;
   original.scrollLeft = preserveScroll ? scrollLeft : 0;
-  if (!preserveScroll) current?.scrollIntoView({block: "center"});
+  if (!preserveScroll && current) original.scrollTop = current.offsetTop - original.clientHeight / 3;
+  updateLogMatches();
 }
 
 function openOriginal(line) {
@@ -287,10 +319,43 @@ function openOriginal(line) {
   number.max = total;
   $("log-stage").value = "all";
   logTarget = Number.isInteger(line) && line >= 1 && line <= total ? line : null;
-  logPage = logTarget ? Math.floor((logTarget - 1) / LOG_PAGE) : 0;
+  logStart = logTarget ? Math.max(0, logTarget - 41) : 0;
   number.value = logTarget || 1;
-  if (!$("log-dialog").open) $("log-dialog").showModal();
+  const opening = $("log-dialog").hidden;
+  if (opening) logTrigger = document.activeElement;
+  $("log-dialog").hidden = false;
+  $("work-grid").classList.add("evidence-open");
   showLogPage();
+  if (opening) (logTarget ? $("log-close") : $("log-keyword")).focus({preventScroll:true});
+}
+
+function closeLog(restoreFocus = false) {
+  $("log-dialog").hidden = true;
+  $("work-grid").classList.remove("evidence-open");
+  if (restoreFocus && logTrigger?.isConnected) logTrigger.focus({preventScroll:true});
+}
+
+function updateLogMatches() {
+  const index = logMatches.indexOf(logTarget);
+  $("log-matches").textContent = $("log-keyword").value.trim()
+    ? (index < 0 ? "" : (index + 1) + " / ") + logMatches.length.toLocaleString("zh-CN") + " 个匹配行" : "";
+  $("match-prev").disabled = $("match-next").disabled = !logMatches.length;
+}
+
+function searchLog() {
+  const keyword = $("log-keyword").value.trim().toLowerCase();
+  logMatches = [];
+  if (keyword) rawLines.forEach((value, i) => { if (value.toLowerCase().includes(keyword)) logMatches.push(i + 1); });
+  showLogPage({preserveScroll:true});
+}
+
+function moveLogMatch(step) {
+  if (!logMatches.length) return;
+  const first = stagedLines.get($("log-stage").value)[logStart] ?? 1;
+  const anchor = logTarget ?? (step > 0 ? first - 1 : first);
+  const line = step > 0 ? logMatches.find(n => n > anchor) ?? logMatches[0]
+    : logMatches.findLast(n => n < anchor) ?? logMatches.at(-1);
+  openOriginal(line);
 }
 
 function ramLocation(address) {
@@ -305,7 +370,7 @@ function laneOffset(offset, ram) {
 }
 
 function ramHead(parent, label) {
-  const row = addText(parent, "div", "", "ram-matrix-row");
+  const row = addText(parent, "div", "", "ram-matrix-row ram-detail-header");
   addText(row, "small", label, "ram-axis");
   for (let i = 0; i < RAM_COUNT; i++) addText(row, "small", "RAM" + i, "ram-axis");
 }
@@ -316,24 +381,23 @@ function selectRam(address, move = false) {
   $("ram-bg").value = location.bg;
   $("ram-depth").value = Math.max(0, location.depth - 1);
   renderBgOverview();
-  if (!$("ram-detail").closest("[hidden]")) focusDepth();
-  renderBytes();
-  if (move) {
-    switchView("map");
-    switchLevel("bg");
-    $("ram-detail").scrollIntoView({block: "nearest"});
+  if (move) $("ram-panel").hidden = false;
+  if (!$("ram-panel").hidden) {
+    focusDepth();
+    const matrix = $("ram-detail");
+    const word = matrix.querySelector("button[aria-pressed=true]");
+    if (word && (word.offsetLeft < matrix.scrollLeft + 102 || word.offsetLeft + word.offsetWidth > matrix.scrollLeft + matrix.clientWidth)) {
+      matrix.scrollLeft = Math.max(0, word.offsetLeft - 108);
+    }
   }
-}
-
-function switchLevel(level) {
-  document.querySelectorAll("[data-level-panel]").forEach(panel => panel.hidden = panel.dataset.levelPanel !== level);
-  document.querySelectorAll("[data-level]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.level === level)));
-  if (level === "bg") focusDepth();
+  renderBytes();
+  if (move) $("bg-title").scrollIntoView({block: "nearest", inline: "nearest"});
 }
 
 function switchView(view) {
   document.querySelectorAll("[data-view-panel]").forEach(panel => panel.hidden = panel.dataset.viewPanel !== view);
   document.querySelectorAll("[data-view]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.view === view)));
+  $("buffer-list").hidden = view !== "map" || !ramRecords.length;
 }
 
 function renderRamOverview() {
@@ -342,32 +406,29 @@ function renderRamOverview() {
   const map = $("banks");
   map.replaceChildren();
   const used = unionSize(ramRecords, 0, CAPACITY);
-  $("ub-total").textContent = kib(used) + " / 1,024 KiB 已覆盖 · " + (100 * used / CAPACITY).toFixed(2) + "%";
+  $("ub-total").textContent = kib(used) + " / 1,024 KiB · 地址去重覆盖 " + (100 * used / CAPACITY).toFixed(2) + "%";
   for (let bg = 0; bg < 8; bg++) {
     const base = bg * BANK;
     const bytes = unionSize(ramRecords, base, base + BANK);
-    const region = addText(strip, "button", "", "strip-bank");
-    region.type = "button";
-    region.title = "BG" + bg + " · 分配地址覆盖 " + kib(bytes);
-    region.setAttribute("aria-label", region.title);
-    region.onclick = () => selectBg(bg);
+    const region = addText(strip, "div", "", "strip-bank");
     const {slices, lanes} = splitBank(ramRecords, bg);
     for (const {record, start, end, lane} of slices) {
-      const segment = addText(region, "span", "", color(record.type));
+      const segment = addText(region, "button", "", color(record.type));
+      segment.type = "button";
+      segment.dataset.buffer = record.line;
+      segment.title = "BG" + bg + " · " + typeName(record.type) + " [" + hex(start) + ", " + hex(end) + ")";
+      segment.setAttribute("aria-label", segment.title);
+      segment.onclick = () => selectBuffer(record);
       segment.style.setProperty("--x", 100 * (start - base) / BANK + "%");
       segment.style.setProperty("--w", 100 * (end - start) / BANK + "%");
       segment.style.setProperty("--h", 100 / lanes + "%");
       segment.style.setProperty("--y", 100 * lane / lanes + "%");
     }
-    const button = addText(map, "button", "", "bg-card");
+    const button = addText(map, "button", "BG" + bg);
     button.type = "button";
     button.dataset.bg = bg;
-    addText(button, "strong", "BG" + bg);
-    const meter = addText(button, "div", "", "bg-meter");
-    meter.setAttribute("aria-hidden", "true");
-    addText(meter, "span", "").style.width = 100 * bytes / BANK + "%";
-    addText(button, "small", (100 * bytes / BANK).toFixed(1) + "%");
-    addText(button, "small", kib(bytes));
+    button.title = "BG" + bg + " · 起址 " + hex(base) + " · 覆盖 " + kib(bytes);
+    button.setAttribute("aria-label", button.title);
     button.onclick = () => selectBg(bg);
   }
 }
@@ -375,8 +436,7 @@ function renderRamOverview() {
 function selectBg(bg) {
   const base = bg * BANK;
   const slice = splitBank(ramRecords, bg).slices[0];
-  selectRam(slice?.start ?? base);
-  switchLevel("bg");
+  selectRam(slice?.start ?? base, true);
 }
 
 function renderBgOverview() {
@@ -389,20 +449,29 @@ function ramCell(address) {
   const {matching, gaps} = ramWord(address, ramRecords, ramLayouts);
   const record = matching[0];
   const bytes = unionSize(gaps.sort((a, b) => a.start - b.start), address, address + RAM_WORD);
-  const state = matching.length > 1 ? "overlap" : bytes === RAM_WORD ? "gap" : bytes ? "mixed " + color(record.type) :
-    record ? "allocated " + color(record.type) : "";
-  return {matching, record, bytes, state};
+  const slots = Array.from({length:RAM_WORD}, (_, offset) => {
+    const addr = address + offset;
+    const owners = matching.filter(item => addr >= item.start && addr < item.end);
+    if (owners.length > 1) return {state:"overlap", fill:"overlap", label:"多条记录"};
+    if (gaps.some(item => addr >= item.start && addr < item.end)) return {state:"gap", fill:"gap", label:"间隙"};
+    if (owners.length) return {state:"allocated " + color(owners[0].type), fill:color(owners[0].type), label:typeName(owners[0].type)};
+    return {state:"", fill:"none", label:"未记录"};
+  });
+  const state = slots.every(slot => slot.state === slots[0].state) ? slots[0].state : "mixed";
+  return {matching, record, bytes, state, slots, gaps};
 }
+
+const RAM_PAINT = {input:"#4078bb", weight:"#2e8974", output:"#8867ac", para:"#b57547", other:"#667b87", gap:"#f2be5d", overlap:"#bdaccd", none:"#edf2f5"};
 function ramWord(address, records, layouts) {
   const end = address + RAM_WORD;
   const matching = records.filter(record => record.start < end && record.end > address);
   const addressParts = [];
   for (const [record, item] of layouts) {
-    const data = item.w * item.c0;
+    const data = layoutSpan(item);
     if (item.pitch <= data || record.start >= end || record.end <= address) continue;
     const start = Math.max(address, record.start);
     const c1 = Math.floor((start - record.start) / item.pitch);
-    for (let block = c1; block <= c1 + 1; block++) {
+    for (let block = c1; record.start + block * item.pitch < Math.min(end, record.end); block++) {
       const lo = Math.max(start, record.start + block * item.pitch + data);
       const hi = Math.min(end, record.end, record.start + (block + 1) * item.pitch);
       if (lo < hi) addressParts.push({start: lo, end: hi, line: item.line});
@@ -433,13 +502,18 @@ function renderRamDetail() {
       addText(row, "span", d + " · " + hex(base), "ram-label");
       for (let ram = 0; ram < RAM_COUNT; ram++) {
         const address = base + ram * RAM_WORD;
-        const {matching, record, bytes, state} = ramCell(address);
+        const {matching, record, bytes, state, slots} = ramCell(address);
         const word = addText(row, "button", hex(address), "ram-word " + state);
         word.type = "button";
         word.title = hex(address) + "–" + hex(address + RAM_WORD - 1) +
           (record ? " · " + matching.map(item => typeName(item.type)).join(" / ") : "") +
           (bytes ? " · " + bytes + " B 间隙" : "");
         if (record) word.dataset.line = record.line;
+        if (state === "mixed") {
+          word.style.background = "linear-gradient(to right, " + slots.map((slot, i) =>
+            RAM_PAINT[slot.fill] + " " + i * 12.5 + "% " + (i + 1) * 12.5 + "%").join(", ") + ")";
+          word.style.textShadow = "0 0 3px #fff, 0 0 3px #fff";
+        }
         word.setAttribute("aria-pressed", String(address === selectedWord));
         word.onclick = () => {
           selectedWord = address;
@@ -467,16 +541,12 @@ function renderBytes() {
   const grid = $("word-bytes"), sourcePanel = $("word-source");
   grid.replaceChildren();
   sourcePanel.replaceChildren();
-  const {matching, gaps} = ramWord(selectedWord, ramRecords, ramLayouts);
-  for (let offset = 0; offset < RAM_WORD; offset++) {
-    const addr = selectedWord + offset;
-    const gap = gaps.some(item => addr >= item.start && addr < item.end);
-    const owners = matching.filter(item => addr >= item.start && addr < item.end);
-    const state = owners.length > 1 ? "overlap" : gap ? "gap" : owners.length ? "allocated " + color(owners[0].type) : "";
+  const {matching, gaps, slots} = ramCell(selectedWord);
+  slots.forEach(({state, label}, offset) => {
     const cell = addText(grid, "div", "", "byte " + state);
-    addText(cell, "strong", hex(addr));
-    addText(cell, "small", owners.length > 1 ? "多条记录" : gap ? "间隙" : owners.length ? typeName(owners[0].type) : "未记录");
-  }
+    addText(cell, "strong", hex(selectedWord + offset));
+    addText(cell, "small", label);
+  });
   for (const item of matching) {
     originalButton(sourcePanel, item.line, (operators.names.get(item.node) || "#" + item.node) + " · " + typeName(item.type) + " · " + hex(item.start) + " 至 " + hex(item.end) + "（不含）");
     sourcePanel.append(document.createElement("br"));
@@ -485,23 +555,86 @@ function renderBytes() {
   else if (!matching.length) addText(sourcePanel, "small", "当前记录没有覆盖这个存储格。");
 }
 
-function recordLayout(record) {
-  if (!["3", "output"].includes(record.type)) return null;
-  return (operators.layouts.get(record.node) || []).findLast(item => {
-    if (item.buffer?.start !== record.start || item.buffer.end !== record.end) return false;
-    const bytes = item.w * item.c0;
-    return item.dtype === "S8" && bytes > 0 && item.c1 > 0 && item.pitch >= bytes &&
-      item.rowPitch === item.c1 * item.pitch && item.h * item.rowPitch === record.end - record.start;
+const SHAPE_BYTES = {S8:1, F16:2, S16:2};
+function layoutSpan(item) {
+  return item.w * item.c0 * (SHAPE_BYTES[item.dtype] || 1);
+}
+
+function layoutMemory(item) {
+  const element = SHAPE_BYTES[item.dtype];
+  const slots = item.h * item.n * item.c1;
+  const span = layoutSpan(item);
+  const gap = item.pitch - span;
+  const channels = Number.isInteger(item.cTail) && item.cTail >= 1 && item.cTail <= item.c0
+    ? (item.c1 - 1) * item.c0 + item.cTail : null;
+  const data = channels === null ? null : item.h * item.n * item.w * channels * element;
+  return {element, slots, span, gap, channels, data, tail: data === null ? null : slots * span - data,
+          padding: slots * gap, total: slots * item.pitch};
+}
+
+function bytesText(value) {
+  return value.toLocaleString("zh-CN") + " B";
+}
+
+function showMemoryFormula(parent, record, item) {
+  const calc = addText(parent, "details", "", "memory-formula");
+  calc.open = true;
+  addText(calc, "summary", "内存大小怎么算");
+  const allocation = record.end - record.start;
+  addText(calc, "p", "ATC 分配大小 = 结束地址 − 起始地址 = " + hex(record.end) + " − " +
+    hex(record.start) + " = " + bytesText(allocation) + "。结束地址不计入。");
+  if (!item) return;
+  const size = layoutMemory(item);
+  const {h, n, c1, w, c0, pitch} = item;
+  const terms = addText(calc, "dl", "");
+  const lines = [
+    ["每槽数据跨度", "宽度 × 每组通道槽 × 每元素字节数 = " + w + " × " + c0 + " × " + size.element + " = " + bytesText(size.span)],
+    ["每槽间隙", "C1Pitch − 数据跨度 = " + pitch + " − " + size.span + " = " + bytesText(size.gap)],
+    ["槽数", "行数 × 批次 × 每行通道组数 = " + h + " × " + n + " × " + c1 + " = " + size.slots],
+    ["Shape5D 合计", "槽数 × C1Pitch = " + size.slots + " × " + pitch + " = " + bytesText(size.total)],
+  ];
+  if (size.channels !== null) {
+    lines.push(
+      ["有效数据", "(C1 − 1) × C0 + 尾组有效通道 = (" + c1 + " − 1) × " + c0 + " + " + item.cTail + " = " + size.channels +
+       " 个通道。行数 × 批次 × 宽度 × 有效通道 × 元素字节数 = " + h + " × " + n + " × " + w + " × " +
+       size.channels + " × " + size.element + " = " + bytesText(size.data)],
+      ["尾通道空位", "槽数 × 每槽数据跨度 − 有效数据 = " + size.slots + " × " + size.span +
+       " − " + size.data + " = " + bytesText(size.tail)],
+    );
+  } else addText(calc, "p", "尾组有效通道数未知，数据跨度保留为整体。");
+  lines.push(["C1Pitch 间隙合计", "槽数 × 每槽间隙 = " + size.slots + " × " + size.gap + " = " + bytesText(size.padding)]);
+  for (const [label, equation] of lines) {
+    addText(terms, "dt", label);
+    addText(terms, "dd", equation);
+  }
+  const pieces = size.data === null ? [size.slots * size.span, size.padding] : [size.data, size.tail, size.padding];
+  addText(calc, "p", pieces.map(bytesText).join(" + ") + " = " + bytesText(size.total) +
+    " · 与 ATC 的地址范围" + (size.total === allocation ? "一致" : "相差 " + bytesText(Math.abs(size.total - allocation))) + "。");
+}
+
+function recordLayout(record, frame, layoutIndex) {
+  if (!["3", "output", "input"].includes(record.type)) return null;
+  const producer = record.producer ?? record.node;
+  return (layoutIndex.get(producer) || []).findLast(item => {
+    if (item.buffer?.start !== record.start || item.buffer.end !== record.end ||
+        item.buffer.line > frame.endLine || (record.type === "input" && record.node !== item.consumer) ||
+        (record.type === "output" && record.consumers?.length && !record.consumers.includes(item.consumer))) return false;
+    const element = SHAPE_BYTES[item.dtype];
+    return item.ub && item.axisOrder === "MEM_AXIS_HNC1WC0" && element && item.c0Start === 0 &&
+      [item.w, item.c0, item.c1, item.h, item.n].every(value => Number.isInteger(value) && value > 0) &&
+      item.elementPitch === element * 8 && item.pixelPitch === item.c0 * item.elementPitch &&
+      item.pitch >= layoutSpan(item) && item.batchPitch === item.c1 * item.pitch &&
+      item.rowPitch === item.n * item.batchPitch && item.h * item.rowPitch === record.end - record.start;
   });
 }
 
-function showCompute(id, layouts) {
+function showCompute(name, layouts) {
   const panel = $("compute");
   panel.replaceChildren();
-  const name = operators.names.get(id);
+
   const blocks = operators.instructions.get(name) || [];
-  if (!Number.isInteger(id) || !blocks.length) {
-    addText(panel, "p", Number.isInteger(id) ? "当前日志没有该算子的指令生成段。" : "选择单个算子查看指令。");
+  if (!name || !blocks.length) {
+    addText(panel, "p", name ? "当前日志没有该算子的指令生成段。" : "选择单个算子查看指令。");
     return;
   }
   addText(panel, "p", name + " · 按编译日志行号排列。每行等高，表示指令生成事件。板端耗时、并行和等待需运行时 trace。");
@@ -540,75 +673,127 @@ function showCompute(id, layouts) {
   select.onchange = display;
   display();
   for (const [record, layout] of layouts) {
-    const gap = layout.pitch - layout.w * layout.c0;
-    const row = addText(panel, "p", "当前分配记录的输出 [" + hex(record.start) + ", " + hex(record.end) +
+    const gap = layout.pitch - layoutSpan(layout);
+    const row = addText(panel, "p", "当前分配记录的缓冲区 [" + hex(record.start) + ", " + hex(record.end) +
       ") · C1Pitch " + layout.pitch + " B · 每块间隙 " + gap + " B。");
     const jump = addText(row, "button", gap ? "定位首个 UB 间隙" : "定位输出缓冲区");
-    jump.onclick = () => selectRam(record.start + (gap ? layout.w * layout.c0 : 0), true);
+    jump.onclick = () => selectRam(record.start + (gap ? layoutSpan(layout) : 0), true);
   }
 }
 
-function showEvidence(id, layouts) {
-  const panel = $("operator-evidence");
-  panel.replaceChildren();
-  if (!Number.isInteger(id)) return;
-  const blocks = operators.instructions.get(operators.names.get(id)) || [];
-  const instruction = new Map(blocks.flatMap(block => [...block.kinds]));
-  for (const [key, label] of [["MMAD", "Cube 矩阵乘加（MMAD）"], ["VSLTCAFTERCUBE", "Cube 后的 Vector 处理（VsltcAfterCube）"]]) {
-    if (!instruction.has(key)) continue;
-    const row = addText(panel, "p", label + " · ");
-    originalButton(row, instruction.get(key));
-  }
-  if (!layouts.size) {
-    addText(panel, "p", "当前分配记录没有可与输出缓冲区地址、尺寸对应的 C1Pitch 数据。");
-  } else if ([...layouts.values()].every(item => item.pitch === item.w * item.c0)) {
-    addText(panel, "p", "已核对的 UB 输出通道块连续排列，未插入间隙。");
-  } else {
-    addText(panel, "p", "输出通道块之间有 C1Pitch 间隙。空间图列出了首个间隙的字节地址。");
-  }
-}
-
-function showGaps(layouts) {
+function showGaps(record, id) {
   const panel = $("gap-addresses");
   panel.replaceChildren();
-  if (!layouts.size) {
-    addText(panel, "p", "此分配记录缺少可与输出地址核对的 C1Pitch 布局，间隙大小未知。");
+  addText(panel, "h3", record ? typeName(record.type) + " · " + hex(record.start) : "Shape5D 布局");
+  const item = ramLayouts.get(record);
+  if (record) {
+    addText(panel, "p", "[" + hex(record.start) + ", " + hex(record.end) + ") · " + kib(record.end - record.start));
+    const actions = addText(panel, "div", "", "actions");
+    originalButton(actions, record.line, "分配原文");
+    const locate = addText(actions, "button", "查看缓冲区起点");
+    locate.onclick = () => selectRam(record.start, true);
+    if (item) originalButton(actions, item.line, "Shape5D 原文");
   }
-  for (const [record, item] of layouts) {
-    const bytes = item.w * item.c0;
-    const gap = item.pitch - bytes;
-
-    addText(panel, "h3", (operators.names.get(record.node) || "算子 #" + record.node) + " · 输出通道块布局");
-    addText(panel, "p", "输出地址 [" + hex(record.start) + ", " + hex(record.end) + ")" +
-      " · 每块 " + bytes + " B 数据 + " + gap + " B 间隙 · C1Pitch " + item.pitch + " B。");
-    if (!gap) {
-      addText(panel, "p", "通道块连续排列，每块数据填满整个跨距。");
-      originalButton(panel, item.line, "查看 C1Pitch 日志原文");
-      continue;
+  if (!item) {
+    addText(panel, "p", record ? "这段地址未匹配到可验证的 Shape5D，槽末间隙未知。" : "当前范围缺少可核对的 UB 地址。");
+    if (record) showMemoryFormula(panel, record);
+    const node = record?.producer ?? record?.node ?? id;
+    const entries = Number.isInteger(node) ? operators.referenceShapes.get(node) || [] :
+      [...operators.referenceShapes.values()].flat();
+    if (entries.length) {
+      const details = addText(panel, "details", "");
+      addText(details, "summary", "查看参考 Shape5D（" + entries.length + " 条）");
+      addText(details, "p", "这些布局来自编译打印，尚未与所选分配地址匹配。");
+      for (const shape of entries.slice(0, 100)) {
+        const row = addText(details, "p", "");
+        originalButton(row, shape.line, (operators.names.get(shape.producer) || "#" + shape.producer) + " · " +
+          (shape.ub ? "UB" : "DDR") + " · " + shape.path + " · " + (shape.dtype || "类型未知"));
+      }
+      if (entries.length > 100) addText(details, "p", "选择单个算子可缩小参考范围。");
     }
-    drawPitch(panel, Math.min(2, item.c1), bytes, gap, record.start);
-    const count = (record.end - record.start) / item.pitch;
-    const label = addText(panel, "label", "选择间隙序号（1–" + count + "）");
-    const number = addText(label, "input", "");
-    Object.assign(number, {type: "number", min: 1, max: count, value: 1, step: 1});
-    const caption = addText(panel, "p", "");
-    const jump = addText(panel, "button", "在 RAM 中定位", "original-link gap-jump");
-    jump.type = "button";
-    function gapStart() { return record.start + (number.valueAsNumber - 1) * item.pitch + bytes; }
-    number.oninput = () => {
-      jump.disabled = !Number.isInteger(number.valueAsNumber) || !number.checkValidity();
-      if (jump.disabled) { caption.textContent = "请输入范围内的整数序号。"; return; }
-      const first = gapStart(), last = first + gap - 1;
-      const start = ramLocation(first), end = ramLocation(last);
-      caption.textContent = hex(first) + "–" + hex(last) + "（含末字节） · BG" + start.bg +
-        " / 深度 " + start.depth + " / RAM" + start.ram + " 到 BG" + end.bg +
-        " / 深度 " + end.depth + " / RAM" + end.ram;
-    };
-    number.oninput();
-    jump.onclick = () => selectRam(gapStart(), true);
-    addText(panel, "span", "　");
-    originalButton(panel, item.line, "查看 C1Pitch 日志原文");
+    return;
   }
+  const bytes = layoutSpan(item), gap = item.pitch - bytes, element = SHAPE_BYTES[item.dtype];
+  addText(panel, "h4", "Shape5D · 单行通道组");
+  addText(panel, "p", "每行 " + item.c1 + " 个通道组 · C1Pitch " + item.pitch + " B · 每组 " + bytes + " B 数据跨度 + " + gap + " B 间隙", "shape-summary");
+  addText(panel, "p", item.dtype + " · " + item.axisOrder.replace("MEM_AXIS_", "") + " · interval " +
+    (item.interval == null ? "未知" : item.interval ? "开启" : "关闭") + " · 行距 " + item.rowPitch + " B");
+  const controls = addText(panel, "div", "", "shape-controls");
+  function coordinate(container, name, limit) {
+    const field = addText(addText(container, "label", name + "（0–" + (limit - 1) + "）"), "input", "");
+    Object.assign(field, {type:"number", min:0, max:limit-1, value:0, required:true});
+    field.oninput = update;
+    return field;
+  }
+  const h = coordinate(controls, "行 H", item.h), n = coordinate(controls, "批次 N", item.n);
+  if (item.n === 1) n.parentElement.hidden = true;
+  const row = addText(panel, "div", "");
+  const advanced = addText(panel, "details", "");
+  addText(advanced, "summary", "定位单个通道与字节");
+  const coords = addText(advanced, "div", "", "shape-controls");
+  const c1 = coordinate(coords, "通道组 C1", item.c1), w = coordinate(coords, "位置 W", item.w),
+    c0 = coordinate(coords, "组内通道 C0", item.c0);
+  const channelInfo = addText(panel, "div", "");
+  const addressInfo = addText(advanced, "div", "");
+  function update() {
+    row.replaceChildren();
+    channelInfo.replaceChildren();
+    addressInfo.replaceChildren();
+    if ([h,n,c1,w,c0].some(field => !field.validity.valid)) {
+      addText(row, "p", "请输入范围内的整数下标。");
+      return;
+    }
+    const rowStart = record.start + h.valueAsNumber * item.rowPitch + n.valueAsNumber * item.batchPitch;
+    addText(row, "p", "H[" + h.value + "] · [" + hex(rowStart) + ", " + hex(rowStart + item.batchPitch) + ") · 点击色块查看地址");
+    const scroll = addText(row, "div", "", "shape-scroll");
+    const strip = addText(scroll, "div", "", "shape-groups");
+    const first = Math.floor(c1.valueAsNumber / 24) * 24;
+    const count = Math.min(24, item.c1 - first);
+    strip.style.setProperty("--groups", count);
+    strip.style.setProperty("--row-min", (count * 118) + "px");
+    if (item.c1 > count) addText(row, "p", "当前显示 C1 " + first + "–" + (first + count - 1) + "。可通过「定位单个通道与字节」选择其他组。");
+    for (let group = first; group < first + count; group++) {
+      const start = rowStart + group * item.pitch;
+      const column = addText(strip, "div", "", "shape-group");
+      column.setAttribute("aria-current", String(group === c1.valueAsNumber));
+      addText(column, "strong", "C1 第 " + group + " 组");
+      addText(column, "small", hex(start));
+      const segments = addText(column, "div", "", "shape-segments");
+      const data = addText(segments, "button", "");
+      data.style.flexGrow = bytes;
+      data.setAttribute("aria-label", "C1 第 " + group + " 组数据 · " + bytes + " B · " + hex(start));
+      data.onclick = () => { c1.value = group; update(); selectRam(start, true); };
+      if (gap) {
+        const gapButton = addText(segments, "button", "", "shape-gap");
+        gapButton.style.flexGrow = gap;
+        gapButton.setAttribute("aria-label", "C1 第 " + group + " 组 · " + gap + " B 间隙");
+        gapButton.title = "[" + hex(start + bytes) + ", " + hex(start + item.pitch) + ")";
+        gapButton.onclick = () => { c1.value = group; update(); selectRam(start + bytes, true); };
+      }
+    }
+    const slot = rowStart + c1.valueAsNumber * item.pitch;
+    const legend = addText(row, "p", "淡紫色为组内数据跨度。", "shape-legend");
+    if (gap) {
+      const jump = addText(legend, "button", gap + " B 槽末间隙 · " + hex(slot + bytes), "gap-jump gap-key swatch");
+      jump.onclick = () => selectRam(slot + bytes, true);
+    } else addText(legend, "span", " 槽末间隙为 0 B。");
+    const addr = slot + w.valueAsNumber * item.pixelPitch / 8 + c0.valueAsNumber * element;
+    const tail = c1.valueAsNumber === item.c1 - 1 && item.cTail > 0 && item.cTail < item.c0 ? item.cTail : item.c0;
+    addText(channelInfo, "h4", "C1 第 " + c1.value + " 组 · W[" + w.value + "] 的 C0 通道槽");
+    const lanes = addText(channelInfo, "div", "", "shape-controls");
+    for (let i = 0; i < Math.min(item.c0, 32); i++) {
+      const chip = addText(lanes, "button", "C0 " + i + (i >= tail ? " · 尾部空位" : ""), i >= tail ? "shape-tail" : "");
+      chip.setAttribute("aria-pressed", String(i === c0.valueAsNumber));
+      chip.onclick = () => { c0.value = i; update(); selectRam(slot + w.valueAsNumber * item.pixelPitch / 8 + i * element, true); };
+    }
+    if (tail < item.c0) addText(channelInfo, "p", "每个位置有 " + tail + " 个有效通道、" + (item.c0 - tail) + " 个组内尾部空位。");
+    const location = ramLocation(addr);
+    addText(addressInfo, "p", hex(addr) + " · BG" + location.bg + " / 深度 " + location.depth + " / RAM" + location.ram + " / 字节偏移 " + location.byte);
+    const locate = addText(addressInfo, "button", "定位所选地址");
+    locate.onclick = () => selectRam(addr, true);
+  }
+  update();
+  showMemoryFormula(panel, record, item);
 }
 
 function tiles(parent, label, parts) {
@@ -698,16 +883,17 @@ function drawSubnet(parent, attempt) {
 }
 
 function showTiling(id, frame) {
-  const panel = $("tiling"), section = $("tiling-panel");
+  const panel = $("tiling");
   panel.replaceChildren();
-  section.hidden = false;
-  $("tiling-empty").hidden = true;
   const cube = operators.tiling.get(operators.names.get(id));
   const attempts = operators.attempts;
+  const label = addText(panel, "label", "选择切块记录");
+  const select = addText(label, "select", "");
+  const detail = addText(panel, "div", "");
   if (attempts.length) {
-    addText(panel, "h4", "融合尝试 · 按编译日志顺序");
-    addText(panel, "p", "每轮比较子网和缓冲区配置。需求列取自 mapper 的 total buffer size，差值相对上一轮。结论取自该轮结果行。");
-    const scroll = addText(panel, "div", "", "table-scroll");
+    const history = addText(panel, "details", "", "tiling-history");
+    addText(history, "summary", "比较全部 " + attempts.length + " 轮融合尝试");
+    const scroll = addText(history, "div", "", "table-scroll");
     const table = addText(scroll, "table", "");
     const header = table.createTHead().insertRow();
     for (const [i, title] of ["轮次","子网","行积基数","缓冲区增量","需求（B）","较上轮（B）","判断依据","结果"].entries()) {
@@ -720,7 +906,7 @@ function showTiling(id, frame) {
     attempts.forEach((attempt, i) => {
       const row = body.insertRow(), prev = attempts[i - 1];
       const pick = addText(row.insertCell(), "button", String(attempt.number));
-      pick.onclick = () => { select.value = String(i); display(); detail.scrollIntoView({block:"nearest"}); };
+      pick.onclick = () => { select.value = String(i); select.onchange(); detail.scrollIntoView({block:"nearest"}); };
       for (const v of [attempt.subnet, attempt.rows, attempt.increment]) row.insertCell().textContent = v;
       const size = row.insertCell();
       if (attempt.sizeLine) originalButton(size, attempt.sizeLine, attempt.required.toLocaleString());
@@ -734,15 +920,17 @@ function showTiling(id, frame) {
       originalButton(row.insertCell(), attempt.resultLine || attempt.line, attempt.result);
     });
   }
-  const label = addText(panel, "label", "查看哪一份空间切块记录");
-  const select = addText(label, "select", "");
   select.add(new Option("末次算子记录", ""));
+  const preferred = attempts.findIndex(attempt => attempt.resultLine && attempt.resultLine === frame?.round?.successLine);
+  const latest = attempts.findLastIndex(attempt => attempt.result === "成功" &&
+    (!Number.isInteger(id) || operators.candidateTiles.get(attempt.resultLine)?.has(id)));
   attempts.forEach((a, i) => {
     select.add(new Option("第 " + a.number + " 轮 · 子网 [" + a.subnet + "] · 行积基数 " + a.rows +
       " · 缓冲区增量 " + a.increment + " · " + a.result, String(i)));
-    if (a.resultLine && a.resultLine === frame.round?.successLine) select.value = String(i);
   });
-  const detail = addText(panel, "div", "");
+  if (tilingSelection !== null) select.value = tilingSelection;
+  else if (preferred >= 0 || latest >= 0) select.value = String(preferred >= 0 ? preferred : latest);
+  label.hidden = !attempts.length;
   function display() {
     detail.replaceChildren();
     const index = select.value === "" ? -1 : Number(select.value);
@@ -750,6 +938,22 @@ function showTiling(id, frame) {
     let axes = operators.spatial.get(id);
     if (attempt) {
       axes = operators.candidateTiles.get(attempt.resultLine)?.get(id);
+      const verdict = addText(detail, "div", "", "round-result" + (attempt.result === "失败" ? " failed" : ""));
+      addText(verdict, "strong", "第 " + attempt.number + " 轮 · 子网 [" + attempt.subnet + "] · " +
+        (attempt.result === "成功" ? "本轮通过" : attempt.result === "失败" ? "本轮失败" : attempt.result));
+      if (attempt.required != null) {
+        const capacity = attempt.limit ?? CAPACITY;
+        const excess = attempt.required - capacity;
+        addText(verdict, "p", "需求 " + attempt.required.toLocaleString("zh-CN") + " B / " +
+          (attempt.limit ? "日志上限 " : "UB 参考容量 ") + kib(capacity) +
+          (attempt.limit && excess > 0 ? " · 超出 " + excess.toLocaleString("zh-CN") + " B" : ""));
+        const meter = addText(verdict, "div", "", "round-meter");
+        addText(meter, "span", "").style.width = Math.min(100, 100 * attempt.required / capacity) + "%";
+      } else if (attempt.failedIn) addText(verdict, "p", "失败阶段 " + attempt.failedIn);
+      originalButton(verdict, attempt.limitLine || attempt.resultLine || attempt.line, "核对本轮依据");
+      const subnet = addText(detail, "details", "");
+      addText(subnet, "summary", "查看本轮子网位置");
+      drawSubnet(subnet, attempt);
       const previous = attempts[index - 1];
       if (previous) {
         const changes = [["subnet","子网"],["rows","行积基数"],["increment","缓冲区增量"]]
@@ -759,10 +963,6 @@ function showTiling(id, frame) {
       }
       originalButton(detail, attempt.line, "查看本轮开始记录");
       if (attempt.resultLine) originalButton(detail, attempt.resultLine, "查看本轮" + attempt.result + "原文");
-      if (attempt.limit) {
-        addText(detail, "p", "日志记录缓冲区需求超过容量上限 " + kib(attempt.limit) + "。");
-        originalButton(detail, attempt.limitLine);
-      }
       if (attempt.sizeLine) {
         addText(detail, "h4", "本轮缓冲区需求");
         originalButton(detail, attempt.sizeLine, "汇总 " + attempt.required.toLocaleString() + " B · 查看 total buffer size");
@@ -796,9 +996,8 @@ function showTiling(id, frame) {
       }
       originalButton(detail, item.line);
     }
-    drawSubnet(detail, attempt);
   }
-  select.onchange = display;
+  select.onchange = () => { tilingSelection = select.value; display(); };
   display();
   if (cube) {
     const parts = [];
@@ -811,123 +1010,128 @@ function showTiling(id, frame) {
 
 function render() {
   const frame = activeFrame;
-  const map = $("banks"), rows = $("records"), metrics = $("metrics");
-  map.replaceChildren();
-  rows.replaceChildren();
-  metrics.replaceChildren();
-  $("analysis").hidden = !frame;
-  $("allocation").hidden = !frame;
-  if (!frame) $("tiling-panel").hidden = true;
-  if (!frame) return;
-  const op = $("operator").value;
-  const opId = op === "all" || op === "" ? NaN : Number(op);
-  const scoped = Number.isInteger(opId);
-  const records = groupRecords(scoped ? frame.records.filter(record => record.node === opId) : frame.records);
-  renderReuse(scoped ? [] : records, scoped);
-  const layouts = new Map(records.map(record => [record, recordLayout(record)]).filter(([, item]) => item));
-  showEvidence(opId, layouts);
-  showCompute(opId, layouts);
-  showGaps(layouts);
-  showTiling(opId, frame);
-  const scope = scoped ? (operators.names.get(opId) || "算子 #" + opId) : "全部算子";
-  $("ub-scope").textContent = "当前显示 " + scope + " 的缓冲区地址。";
-  const matched = frame.kind === "bank" && frame.round?.success && source.rate != null &&
-    Math.abs(frame.rate - source.rate) < 0.000002;
-  $("snapshot-note").textContent = frame.kind === "node"
-    ? "节点记录覆盖多个执行阶段。同一地址可跨阶段复用，覆盖量按地址去重统计。已排除 " + frame.ddrCount + " 条 DDR 记录。"
-    : (matched ? "此记录的 UB 利用率与编译结果一致。也可展开下方菜单查看其他编译记录。" :
-      "此处显示一次编译分配记录。融合尝试不同，缓冲区的地址和用量也可能不同。");
-  if (frame.used != null) $("snapshot-note").textContent += " ATC 报告整份记录占用 " + kib(frame.used) + "。";
-  for (const [label, value] of [
-    [scoped ? "算子地址覆盖" : "记录地址覆盖", kib(unionSize(records, 0, CAPACITY))],
-    ["缓冲区", records.length + " 组"],
-    ["输出每块 C1Pitch 间隙", layouts.size ? [...new Set([...layouts.values()].map(item => item.pitch - item.w * item.c0))].join(" / ") + " B" : "未知"],
-  ]) {
-    const box = addText(metrics, "div", "", "metric");
-    addText(box, "span", label);
-    addText(box, "strong", value);
-  }
-  const choose = record => {
-    selected = record.line === selected ? null : record.line;
-    document.querySelectorAll("[data-line]").forEach(el => {
-      const active = Number(el.dataset.line) === selected;
-      el.classList.toggle("selected", active);
-      el.setAttribute("aria-pressed", String(active));
-    });
-  };
+  const opId = operatorId === "all" ? NaN : Number(operatorId);
+  const scope = Number.isInteger(opId) ? opId : null;
+  const scoped = operatorId !== "all";
+  const name = operatorId.startsWith("inst:") ? operatorId.slice(5) : operators.names.get(opId);
+  const records = groupRecords((frame?.records || []).filter(record => !scoped || record.node === scope));
   ramRecords = records;
-  ramLayouts = layouts;
-  renderRamOverview();
-  const firstGap = [...layouts].find(([, item]) => item.pitch > item.w * item.c0);
-  selectRam(firstGap ? firstGap[0].start + firstGap[1].w * firstGap[1].c0 : records[0]?.start || 0);
+  ramLayouts = new Map(records.map(record => [record, recordLayout(record, frame, operators.layouts)]).filter(([, item]) => item));
+
+  $("map-content").hidden = !records.length;
+  $("buffer-list").hidden = !records.length || $("map-view").hidden;
+  $("ub-empty").hidden = !!records.length;
+  $("ub-scope").textContent = !frame ? "此日志缺少完整的 UB 分配快照。" : scoped && frame.records.length
+    ? "此快照未列出所选算子的 UB 地址。" : "此快照未列出 UB 缓冲区地址。";
+  const prior = frames.findLastIndex(candidate => frame && candidate.line < frame.line &&
+    candidate.records.some(record => !scoped || record.node === scope));
+  $("previous-addresses").hidden = prior < 0;
+  $("previous-addresses").onclick = () => { frameSelect.value = String(prior); updateOperators(); };
+
+  const matchingRate = frame?.kind === "bank" && frame.round?.success && source.rate != null &&
+    Math.abs(frame.rate - source.rate) < 0.000002;
+  $("snapshot-note").textContent = frame?.kind === "node" ? "当前为节点分配记录。地址可能复用，覆盖量按地址去重。" :
+    matchingRate ? "当前为融合候选快照。该轮报告的 UB 利用率与样例元数据吻合。" :
+    frame ? "当前为融合候选快照。切换轮次可比较地址和缓冲区大小。" : "";
+  showCompute(name, ramLayouts);
+  showTiling(opId, frame);
+  $("ram-panel").hidden = true;
+  const rows = $("records");
+  rows.replaceChildren();
+  const formula = $("coverage-formula");
+  formula.replaceChildren();
+  if (records.length) {
+    const sizes = records.reduce((sum, record) => sum + record.end - record.start, 0);
+    const references = records.reduce((sum, record) => sum + record.refs.length * (record.end - record.start), 0);
+    const covered = unionSize(records, 0, CAPACITY);
+    const details = addText(formula, "details", "", "memory-formula");
+    addText(details, "summary", "地址覆盖怎么算 · " + bytesText(covered));
+    addText(details, "p", "引用大小合计 − 同一缓冲区重复引用 − 不同缓冲区的地址重叠 = " +
+      bytesText(references) + " − " + bytesText(references - sizes) + " − " + bytesText(sizes - covered) +
+      " = " + bytesText(covered) + "。此值按当前快照和算子范围去重。");
+  }
   for (const record of records) {
     const row = rows.insertRow();
-    row.dataset.line = record.line;
-    const track = addText(row.insertCell(), "div", "", "addr-track");
-    const bar = addText(track, "i", "", color(record.type));
-    bar.style.left = 100 * record.start / CAPACITY + "%";
-    bar.style.width = 100 * (record.end - record.start) / CAPACITY + "%";
-    const button = addText(row.insertCell(), "button", typeName(record.type), "record " + color(record.type));
-    button.type = "button";
-    button.dataset.line = record.line;
-    button.setAttribute("aria-pressed", "false");
-    button.onclick = () => { choose(record); selectRam(record.start, true); };
-    const nodes = frame.kind === "bank" ? (operators.names.get(record.node) || "#" + record.node) :
-      record.refs.map(ref => (operators.names.get(ref.node) || "#" + ref.node) + (ref.type === "input" ? " 入" : ref.type === "output" ? " 出" : "")).join(" / ");
-    const info = record.shared ? "M2M · reuse " + record.reuse : record.reuse == null ? "—" : "reuse " + record.reuse;
-    const firstBank = Math.floor(record.start / BANK);
-    const lastBank = Math.floor((record.end - 1) / BANK);
-    const banks = firstBank === lastBank ? "BG" + firstBank : "BG" + firstBank + "–BG" + lastBank;
-    for (const value of [nodes, hex(record.start), hex(record.end), (record.end - record.start).toLocaleString("zh-CN") + " B", banks, info]) {
-      row.insertCell().textContent = value;
+    row.dataset.buffer = record.line;
+    const button = addText(row.insertCell(), "button", typeName(record.type), "record swatch " + color(record.type));
+    button.dataset.buffer = record.line;
+    button.onclick = () => selectBuffer(record);
+    row.insertCell().textContent = hex(record.start) + " – " + hex(record.end);
+    row.insertCell().textContent = kib(record.end - record.start);
+    const relation = row.insertCell();
+    const opName = id => operators.names.get(id) || "#" + id;
+    const output = record.refs.find(ref => ref.type === "output");
+    const consumers = [...new Set(record.refs.filter(ref => ref.type === "input").map(ref => ref.node))];
+    if (output && consumers.length) {
+      addText(relation, "span", opName(output.node) + " 输出 → " + consumers.map(opName).join("、") + " 输入");
+      addText(relation, "small", "M2M 共享", "reuse-link");
+    } else relation.textContent = opName(record.node);
+    const evidence = row.insertCell();
+    for (const ref of record.refs) {
+      originalButton(evidence, ref.line, "L" + ref.line);
+      evidence.append(" ");
     }
-    originalButton(row.insertCell(), record.line);
   }
+  renderReuse(records, scoped);
+  if (records.length) {
+    renderRamOverview();
+    const initial = records.find(record => ["3", "output"].includes(record.type) && ramLayouts.has(record)) ||
+      records.find(record => ["3", "output"].includes(record.type)) || records[0];
+    selectBuffer(initial);
+  } else showGaps(null, opId);
+}
+
+function selectBuffer(record) {
+  selected = record.line;
+  const controls = $("analysis").querySelectorAll("[data-buffer]");
+  for (const control of controls) {
+    const active = Number(control.dataset.buffer) === selected;
+    if (control.tagName === "BUTTON") control.setAttribute("aria-pressed", String(active));
+    else control.classList.toggle("selected", active);
+  }
+  $("ram-panel").hidden = true;
+  renderBgOverview();
+  showGaps(record, Number(operatorId));
 }
 
 function renderReuse(records, scoped) {
   const panel = $("reuse-map");
   panel.replaceChildren();
-  if (scoped) {
-    addText(panel, "p", "选择「全部算子」查看不同缓冲区的地址复用。");
-    return;
-  }
+  if (scoped) return;
   const points = [...new Set(records.flatMap(record => [record.start, record.end]))].sort((a, b) => a - b);
-  const track = addText(panel, "div", "", "addr-track reuse-track");
-  const list = addText(panel, "details", "");
-  let count = 0;
-  points.slice(0, -1).forEach((start, index) => {
-    const end = points[index + 1];
-    const hits = records.filter(r => r.start < end && r.end > start);
-    if (hits.length < 2 && hits.every(hit => hit.refs.length < 2)) return;
-    count++;
-    const mark = addText(track, "i", "");
-    mark.style.left = 100 * start / CAPACITY + "%";
-    mark.style.width = 100 * (end - start) / CAPACITY + "%";
-    const label = hex(start) + " 至 " + hex(end - 1) + (hits.length === 1 ? " · M2M 共享" : " · " + hits.length + " 个重叠缓冲区");
-    mark.title = label;
+  const intersections = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const start = points[i], end = points[i + 1];
+    const hits = records.filter(record => record.start < end && record.end > start);
+    if (hits.length > 1) intersections.push({start, end, hits});
+  }
+  if (!intersections.length) return;
+  const list = addText(panel, "details", "", "reuse-list");
+  addText(list, "summary", intersections.length + " 段地址重叠");
+  for (const {start, end, hits} of intersections) {
     const row = addText(list, "p", "");
-    const jump = addText(row, "button", label);
+    const jump = addText(row, "button", "[" + hex(start) + ", " + hex(end) + ") · " + hits.length + " 个缓冲区");
     jump.onclick = () => selectRam(start, true);
-    for (const hit of hits.flatMap(group => group.refs)) originalButton(row, hit.line, (operators.names.get(hit.node) || "#" + hit.node) + " · " + typeName(hit.type) + " · L" + hit.line);
-  });
-  const summary = document.createElement("summary");
-  summary.textContent = "紫色表示地址重叠或 M2M 共享 · " + count + " 段，可展开查看分配记录";
-  list.prepend(summary);
+    for (const hit of hits.flatMap(group => group.refs)) {
+      row.append(" ");
+      originalButton(row, hit.line, (operators.names.get(hit.node) || "#" + hit.node) + " · L" + hit.line);
+    }
+  }
 }
 
 function downloadUb() {
-  const local = !$("ram-detail").closest("[hidden]");
+  const local = !$("ram-panel").hidden;
   const canvas = document.createElement("canvas");
   canvas.width = 1280;
   canvas.height = local ? 1024 * 22 + 80 : 420;
   const ctx = canvas.getContext("2d");
-  const fills = {input:"#4078bb", weight:"#2e8974", output:"#8867ac", para:"#b57547", other:"#667b87", gap:"#f2be5d", overlap:"#bdaccd"};
+  const fills = RAM_PAINT;
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "#182f3b";
   ctx.font = "18px sans-serif";
-  ctx.fillText($("ub-scope").textContent + "  " + (local ? $("bg-title").textContent : $("ub-total").textContent), 16, 30);
+  ctx.fillText($("operator").selectedOptions[0].textContent + "  " + describe(activeFrame) + "  " +
+    (local ? $("bg-title").textContent : $("ub-total").textContent), 16, 30);
   ctx.font = "13px monospace";
   if (local) {
     const bg = Number($("ram-bg").value);
@@ -939,14 +1143,12 @@ function downloadUb() {
       ctx.fillText(depth + " " + hex(base), 10, y + 15);
       for (let ram = 0; ram < RAM_COUNT; ram++) {
         const addr = base + ram * RAM_WORD, x = 130 + ram * 71;
-        const {state, record} = ramCell(addr);
-        ctx.fillStyle = fills[state] || (record ? fills[color(record.type)] : "#edf2f5");
-        ctx.fillRect(x, y, 69, 20);
-        if (state.startsWith("mixed")) {
-          ctx.fillStyle = fills.gap;
-          ctx.fillRect(x + 52, y, 17, 20);
-        }
-        ctx.fillStyle = record && state.startsWith("allocated") ? "#fff" : "#182f3b";
+        const {state, slots} = ramCell(addr);
+        slots.forEach((slot, i) => {
+          ctx.fillStyle = fills[slot.fill];
+          ctx.fillRect(x + i * 69 / RAM_WORD, y, 69 / RAM_WORD, 20);
+        });
+        ctx.fillStyle = state.startsWith("allocated") ? "#fff" : "#182f3b";
         ctx.fillText(hex(addr), x + 4, y + 15);
       }
     }
@@ -977,30 +1179,8 @@ function downloadUb() {
   });
 }
 
-function drawPitch(track, blocks, bytes, gap, base) {
-  const layout = addText(track, "div", "", "pitch-layout");
-  const pitch = bytes + gap;
-  for (let i = 0; i < blocks; i++) {
-    const block = addText(layout, "div", "", "pitch-block");
-    block.style.setProperty("--data", bytes);
-    block.style.setProperty("--gap-bytes", gap);
-    const first = base + i * pitch;
-    const data = addText(block, "div", "", "pitch-data");
-    data.title = "C1[" + i + "] 数据 · " + hex(first) + "–" + hex(first + bytes);
-    if (gap) {
-      const padding = addText(block, "div", "", "pitch-gap");
-      padding.title = "C1[" + i + "] 间隙 · " + hex(first + bytes) + "–" + hex(first + pitch);
-    }
-  }
-  const offsets = addText(track, "div", "", "pitch-addresses");
-  for (let i = 0; i <= blocks; i++) addText(offsets, "span", hex(base + i * pitch));
-  const legend = addText(track, "div", "", "pitch-key legend");
-  addText(legend, "span", "每块有效数据 " + bytes + " B", "input");
-  addText(legend, "span", gap ? "每块末尾插入 " + gap + " B" : "未插入间隙", "output");
-}
-
 if (typeof module !== "undefined") {
-  module.exports = {parseLog, groupRecords, unionSize, splitBank, ramLocation, laneOffset, ramWord, stageIndex};
+  module.exports = {parseLog, recordLayout, layoutMemory, groupRecords, unionSize, splitBank, ramLocation, laneOffset, ramWord, stageIndex};
 } else if (typeof document === "undefined") {
   importScripts("operators.js");
   self.onmessage = event => {
@@ -1011,23 +1191,26 @@ if (typeof module !== "undefined") {
     }
   };
 } else {
-  document.querySelectorAll("[data-level]").forEach(button => button.onclick = () => switchLevel(button.dataset.level));
   document.querySelectorAll("[data-view]").forEach(button => button.onclick = () => switchView(button.dataset.view));
   const keys = [["input", "输入"], ["weight", "权重"], ["output", "输出"], ["para", "参数"], ["other", "其他"], ["none", "未覆盖"]];
   document.querySelectorAll(".legend").forEach(legend => {
     for (const [style, label] of keys) addText(legend, "span", label, style);
-    if (!legend.closest("[data-level-panel=ub]")) {
-      addText(legend, "span", "C1Pitch 间隙", "gap-key");
-      addText(legend, "span", "多条地址记录", "overlap");
-    }
   });
   LOG_STAGES.forEach(([value, label]) => $("log-stage").add(new Option(label, value)));
-  $("log-stage").onchange = () => { logPage = 0; logTarget = null; showLogPage(); };
-  $("log-keyword").oninput = () => { if (stagedLines) showLogPage({preserveScroll: true}); };
-  $("log-prev").onclick = () => { logPage--; showLogPage(); };
-  $("log-next").onclick = () => { logPage++; showLogPage(); };
+  $("log-stage").onchange = () => { logStart = 0; logTarget = null; showLogPage(); };
+  $("log-keyword").oninput = searchLog;
+  $("log-keyword").onkeydown = event => {
+    if (event.key === "Enter") moveLogMatch(event.shiftKey ? -1 : 1);
+  };
+  $("match-prev").onclick = () => moveLogMatch(-1);
+  $("match-next").onclick = () => moveLogMatch(1);
+  $("log-prev").onclick = () => { logStart = Math.max(0, logStart - LOG_PAGE); showLogPage(); };
+  $("log-next").onclick = () => { logStart += LOG_PAGE; showLogPage(); };
+  $("log-close").onclick = () => closeLog(true);
+  $("log-dialog").onkeydown = event => { if (event.key === "Escape") closeLog(true); };
   $("download-ub").onclick = downloadUb;
   $("debug-open").onclick = () => openOriginal();
+  $("ram-close").onclick = () => { $("ram-panel").hidden = true; };
   for (let i = 0; i < 8; i++) $("ram-bg").add(new Option("BG" + i, i));
   $("ram-bg").onchange = () => selectBg(Number($("ram-bg").value));
   $("ram-depth").oninput = () => {
@@ -1042,5 +1225,10 @@ if (typeof module !== "undefined") {
     openOriginal($("jump-line").valueAsNumber);
   };
   frameSelect.onchange = updateOperators;
-  $("operator").onchange = () => { selected = null; render(); };
+  $("operator").onchange = () => { operatorId = $("operator").value; render(); };
+  $("op-search").oninput = listOperators;
+  const narrow = matchMedia("(max-width: 700px)");
+  const sizeOperatorList = () => { $("operator").size = narrow.matches ? 1 : 9; };
+  narrow.addEventListener("change", sizeOperatorList);
+  sizeOperatorList();
 }
