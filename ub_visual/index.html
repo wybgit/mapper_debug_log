@@ -11,7 +11,7 @@ h1,h2,h3,h4,p{margin:0}h1{font-size:clamp(18px,2.4vw,25px);overflow-wrap:anywher
 button,select,input{font:inherit;color:inherit;min-width:0}button,.actions a{cursor:pointer;background:white;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:14px}.actions a{text-decoration:none}a,summary,.original-link{color:var(--accent)}summary{cursor:pointer;font-size:14px;font-weight:650}button:hover:not(:disabled),.actions a:hover{border-color:var(--accent)}button:disabled{opacity:.55;cursor:default}:focus-visible,.file-zone:focus-within{outline:2px solid #19769c;outline-offset:2px}
 .primary{color:white;background:var(--accent);border-color:var(--accent)}label{display:grid;gap:3px;min-width:0;font-size:14px;color:var(--muted);font-weight:600}select,input{max-width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 7px;background:white}select{font-size:14px}input{font-size:14px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .source{margin-bottom:10px}.file-zone{position:relative;display:grid;place-items:center;min-height:66px;margin-top:10px;border:1px dashed #7ca99f;border-radius:7px;color:var(--accent);background:#f4faf8;cursor:pointer}.file-zone input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.file-zone.drag{background:#d6efe6}.preset-picker{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin-top:10px}.preset-picker p{align-self:center;font-size:14px}#convert-status{font-size:14px}#convert-status:not(:empty){margin-bottom:8px}#convert-status.error{color:#95391f}
-.document-bar{margin-bottom:12px}.document-bar p{font-size:13px}.work-grid{display:grid;grid-template-columns:184px minmax(0,1fr);gap:12px;align-items:start}.work-grid.evidence-open{grid-template-columns:165px minmax(0,1fr) minmax(320px,29%)}.operators{position:sticky;top:10px;display:grid;gap:9px}.operators select{width:100%;min-height:205px}.operators option{padding:5px 3px}.analysis{padding:16px}.analysis-head{padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:12px}.snapshot{width:min(100%,290px)}.snapshot select{width:100%}.switches{display:flex;gap:2px;flex-wrap:wrap;background:var(--soft);border-radius:8px;padding:3px}.switches button{background:transparent;border-color:transparent}.switches [aria-pressed=true]{background:white;color:var(--accent);border-color:#a9c8c0;font-weight:700}
+.document-bar{margin-bottom:12px}.document-bar p{font-size:13px}.work-grid{display:grid;grid-template-columns:184px minmax(0,1fr);gap:12px;align-items:start}.operators{position:sticky;top:10px;display:grid;gap:9px}.operators select{width:100%;min-height:205px}.operators option{padding:5px 3px}.analysis{padding:16px}.analysis-head{padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:12px}.snapshot{width:min(100%,290px)}.snapshot select{width:100%}.switches{display:flex;gap:2px;flex-wrap:wrap;background:var(--soft);border-radius:8px;padding:3px}.switches button{background:transparent;border-color:transparent}.switches [aria-pressed=true]{background:white;color:var(--accent);border-color:#a9c8c0;font-weight:700}
 #snapshot-note{font-size:13px;margin:6px 0 10px}.map-title{margin-bottom:9px}.map-title p{font-size:14px}.empty{padding:14px;background:var(--soft);border-radius:7px}.empty button{display:block;margin-top:8px}.network-panel{margin-top:16px;padding-top:10px;border-top:1px solid var(--line)}.net-graph{overflow:auto;max-height:430px;margin:8px 0}.net-graph canvas{display:block;max-width:100%;height:auto}
 .ub-strip,.bg-labels{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))}.ub-strip{height:42px;border:1px solid #b0c5d0;border-radius:4px;overflow:hidden}.strip-bank{position:relative;min-width:0;border-right:1px solid #abbec8;background:#edf2f5}.strip-bank:last-child{border-right:0}.strip-bank button{position:absolute;background:var(--fill);left:var(--x);width:var(--w);height:var(--h);top:var(--y);border:0;border-radius:1px;padding:0}.strip-bank button[aria-pressed=true]{outline:2px solid #1e2539;outline-offset:-2px;box-shadow:inset 0 0 0 3px #ffffff92}.bg-labels button{border:0;background:transparent;padding:4px 1px;color:var(--muted);font:13px var(--mono)}.bg-labels button[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .legend{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:7px 0}.legend span::before,.swatch::before{content:"";display:inline-block;width:11px;height:11px;border-radius:2px;background:var(--fill);margin-right:5px}.input{--fill:#4078bb}.weight{--fill:#2e8974}.output{--fill:#8867ac}.para{--fill:#b57547}.other{--fill:#667b87}.none{--fill:#e1e9ed}.gap-key{--fill:var(--gap)}.overlap{--fill:repeating-linear-gradient(45deg,#dfd7ec 0 4px,#bdaccd 4px 8px)}
@@ -19,12 +19,53 @@ button,select,input{font:inherit;color:inherit;min-width:0}button,.actions a{cur
 .shape-panel,.detail-block{margin-top:13px;padding:12px;background:#f7fafb;border:1px solid var(--line);border-radius:8px}.shape-panel p,.detail-block p{font-size:14px}.shape-controls{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:8px 0}.shape-controls input{width:7em}.shape-scroll{overflow:auto;margin:7px 0 4px}.shape-groups{display:grid;grid-template-columns:repeat(var(--groups),minmax(0,1fr));min-width:var(--row-min);gap:0}.shape-group{min-width:0;border:solid #a697ba;border-width:1px 1px 1px 0}.shape-group:first-child{border-left-width:1px}.shape-group[aria-current=true]{outline:2px solid #4f247d;outline-offset:-2px}.shape-group strong,.shape-group small{display:block;padding:2px 4px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.shape-group small{font-family:var(--mono)}.shape-segments{display:flex;position:relative;height:28px}.shape-segments button{height:100%;flex-basis:0;padding:0;min-width:0;border:0;border-radius:0;background:#cbb9e7}.shape-segments .shape-gap{background:var(--gap)}.shape-segments button:focus-visible{outline-offset:-3px}.shape-tail{background:#e8edf2;border-style:dashed}.shape-summary{font-weight:650}.shape-legend{font-size:13px;padding:3px 0}.shape-legend button{margin-left:6px}
 #ram-detail{height:220px;position:relative;overflow:auto;overflow-anchor:none;background:white}.ram-matrix-row{display:grid;grid-template-columns:102px repeat(16,minmax(54px,1fr));gap:3px;min-width:1020px;height:32px;align-items:center}.ram-axis,.ram-label{font:12px var(--mono);text-align:center}.ram-matrix-row>.ram-axis:first-child,.ram-label{position:sticky;left:0;z-index:1;background:#fff}.ram-detail-header{position:sticky;top:0;background:white;z-index:3}.ram-word{padding:5px 0;font:12px var(--mono);background:#edf2f5}.ram-word.allocated,.byte.allocated{background:var(--fill);color:#fff}.ram-word.gap,.byte.gap{background:var(--gap)}.ram-word.overlap,.byte.overlap{background:var(--fill)}.ram-word[aria-pressed=true]{outline:2px solid #182f3b;outline-offset:-1px;box-shadow:inset 0 0 0 3px white}.byte-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin:6px 0}.byte{border:1px solid var(--line);border-radius:5px;padding:4px;background:var(--soft)}.byte strong,.byte small{display:block;font:12px var(--mono)}.byte.allocated small{color:#fff}
 .tile-row{margin:8px 0}.tile-strip{display:flex;gap:2px;margin:4px 0}.tile{min-width:0;overflow:hidden;text-align:center;border:1px solid #87b6ab;background:#c9e9e0;border-radius:3px}.tile.last{background:#f8ddb3;border-color:#d1a86e}.round-result{margin:8px 0;padding:10px;background:var(--soft);border-radius:8px}.round-result.failed{background:#fff1ec}.round-result strong{display:block}.round-meter{position:relative;height:8px;margin:7px 0;background:#d9e3e7;border-radius:3px;overflow:hidden}.round-meter span{display:block;height:100%;background:#148375}.round-result.failed .round-meter span{background:#b64928}.tiling-history{margin-top:12px}.compute-scroll{max-height:440px}.compute-table thead{position:sticky;top:0}.compute-table td{width:29%}.compute-table td:first-child{width:13%;font-family:var(--mono)}.compute-move{background:#e0eef9}.compute-cube{background:#e9def5}.compute-vector{background:#d9f0e9}
-.evidence{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto;display:grid;gap:7px}.evidence .section-head h2{font-size:18px}.evidence #jump-line{width:8em}#log-window{font-size:13px}#log-original{overflow:auto;max-height:45vh;min-height:100px;margin:0;background:#f2f6f7;font:13px/1.5 var(--mono)}.log-line{display:block;padding:1px 5px;min-width:max-content}.log-line.current{background:#ffdf95}.log-skipped{color:#526773;background:#e5edf1}.log-line mark{border-radius:3px}.log-warning{background:#ffd8ce;color:#802514}.log-success{background:#cdeee0;color:#005744}.log-memory{background:#dce7fa;color:#263d70}.log-tiling{background:#ece0fa;color:#562d80}.log-compute{background:#d3edf1;color:#174e59}.log-match{background:#ffe27e;color:#402a02;outline:1px solid #a16d00}
-@media(max-width:1120px){.work-grid.evidence-open{grid-template-columns:184px minmax(0,1fr)}.evidence{position:fixed;inset:auto 0 0;z-index:5;max-height:70vh;border-radius:14px 14px 0 0;box-shadow:0 -8px 36px #172e3c38}.evidence-open{padding-bottom:55vh}}
-@media(max-width:700px){.wrap{width:calc(100% - 20px)}main{padding-top:10px}.work-grid,.work-grid.evidence-open{grid-template-columns:minmax(0,1fr);gap:8px}.operators{position:static;grid-template-columns:1fr 1fr;align-items:end}.operators select{height:38px;min-height:0}.analysis,.panel{padding:10px}.analysis-head{gap:7px}.byte-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.bg-labels button{font-size:11px}}
+.evidence{margin:auto;color:var(--ink);width:min(980px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto}.evidence[open]{display:grid;gap:7px}.evidence::backdrop{background:#152c4266}.evidence .section-head h2{font-size:18px}.evidence #jump-line{width:8em}#log-window{font-size:13px}#log-original{overflow:auto;max-height:45vh;min-height:100px;margin:0;background:#f2f6f7;font:13px/1.5 var(--mono)}.log-line{display:block;padding:1px 5px;min-width:max-content}.log-line.current{background:#ffdf95}.log-skipped{color:#526773;background:#e5edf1}.log-line mark{border-radius:3px}.log-warning{background:#ffd8ce;color:#802514}.log-success{background:#cdeee0;color:#005744}.log-memory{background:#dce7fa;color:#263d70}.log-tiling{background:#ece0fa;color:#562d80}.log-compute{background:#d3edf1;color:#174e59}.log-match{background:#ffe27e;color:#402a02;outline:1px solid #a16d00}
+@media(max-width:700px){.wrap{width:calc(100% - 20px)}main{padding-top:10px}.work-grid{grid-template-columns:minmax(0,1fr);gap:8px}.operators{position:static;grid-template-columns:1fr 1fr;align-items:end}.operators select{height:38px;min-height:0}.analysis,.panel{padding:10px}.analysis-head{gap:7px}.byte-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.bg-labels button{font-size:11px}}
 #log-original{position:relative}.shape-controls [aria-pressed=true]{border-color:#7353a1;background:#eee6fa}.buffer-table{white-space:normal}.buffer-table td:first-child,.buffer-table td:nth-child(3){white-space:nowrap}.buffer-table td:nth-child(2){overflow-wrap:anywhere}.operators option:checked{background:linear-gradient(var(--tint),var(--tint));color:#16463e}.operators select{min-height:180px}
 @media(max-width:700px){.operators select{min-height:0}.buffer-table thead{display:none}.buffer-table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line);padding:4px 0}.buffer-table td{border:0;padding:4px}.buffer-table td:nth-child(2){grid-column:span 2}.buffer-table td:nth-child(4){grid-column:span 2}.evidence .actions{gap:5px}}
 .memory-formula{margin:9px 0;padding:9px 11px;background:white;border:1px solid var(--line);border-radius:8px}.memory-formula dl{display:grid;grid-template-columns:minmax(0,142px) minmax(0,1fr);margin:7px 0;gap:4px 10px;font-size:14px}.memory-formula dt{font-weight:650}.memory-formula dd{margin:0;overflow-wrap:anywhere}.memory-formula p{margin-top:5px;font-size:14px}.memory-formula p:last-child{font-weight:650}@media(max-width:700px){.memory-formula dl{grid-template-columns:1fr}.memory-formula dt{margin-top:3px}}
+.shape-panel{padding:0;background:#fff;overflow:hidden}
+#buffer-picker{padding:9px 13px;background:#f3f7f8;border-bottom:1px solid var(--line)}
+#buffer-picker select{width:min(100%,36em)}
+.buffer-choices{display:flex;flex-wrap:wrap;gap:6px}
+.buffer-choice{text-align:left;min-width:105px;background:white}
+.buffer-choice small{display:block;font:12px/1.45 var(--mono);margin-top:2px}
+.buffer-choice[aria-pressed=true]{border-color:#5a9c90;background:var(--tint);box-shadow:inset 0 -2px #5a9c90}
+#gap-addresses{padding:13px}
+.buffer-heading{align-items:flex-start}
+.buffer-range{font-family:var(--mono)}
+.buffer-total{text-align:right}
+.buffer-total small,.buffer-total strong{display:block}
+.buffer-total strong{font:700 clamp(18px,2.4vw,25px)/1.2 var(--mono)}
+.buffer-actions{margin-top:5px}
+.buffer-breakdown,.buffer-layout{margin-top:9px;padding-top:7px;border-top:1px solid var(--line);min-width:0}
+.buffer-breakdown h4,.buffer-layout h4{margin-top:0}
+.memory-stack{display:flex;height:14px;border:1px solid #aeb8c7;border-radius:4px;overflow:hidden;margin:5px 0}
+.memory-stack span{flex-basis:0}
+.memory-data{--part:#cbb9e7}.memory-tail{--part:#a0b1c2}.memory-gap{--part:var(--gap)}
+.memory-stack span{background:var(--part)}
+.memory-parts{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;padding:0;margin:0;font-size:13px}
+.memory-parts li{display:flex;gap:5px;align-items:center;color:var(--muted)}
+.memory-parts li::before{content:"";width:10px;height:10px;display:inline-block;background:var(--part);border-radius:1px}
+.memory-parts strong{color:var(--ink);font:600 13px var(--mono)}
+.buffer-layout .section-head{gap:4px;align-items:end}
+.buffer-layout .section-head .shape-controls{margin:0 0 3px}
+.buffer-layout .section-head .shape-controls input{width:5em;padding:3px 6px}
+@media(max-width:700px){.buffer-choice{flex:1 1 43%;padding:4px 6px}.memory-parts{gap:3px 9px}#gap-addresses,#buffer-picker{padding-inline:9px}.buffer-total{text-align:left}}
+
+.address-lookup{display:flex;align-items:end;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.address-lookup input{font-family:var(--mono);width:13em}
+.address-lookup button{color:var(--accent)}
+#address-error{color:#95391f}
+#address-error:empty{display:none}
+.byte-grid button.byte{cursor:pointer;text-align:left;min-width:0}
+.byte[aria-pressed=true]{outline:2px solid #194c62;outline-offset:1px}
+.byte.tail,.ram-word.tail{background:#acbdca}
+.address-record{margin-top:5px;padding:8px 10px;background:#fff;border:1px solid var(--line);border-radius:7px}
+.address-record .actions{gap:4px 10px}
+@media(max-width:700px){.address-lookup input{width:12em}.byte-grid button.byte{padding:4px 2px}.byte strong{font-size:11px}}
+
+.address-toolbar{align-items:end;gap:4px 12px}.address-toolbar #snapshot-note{flex:1 1 270px}.address-toolbar .address-lookup{max-width:100%}#address-error{flex-basis:100%}
 </style>
 <script defer src="operators.js"></script>
 <script defer src="ub.js"></script>
@@ -62,7 +103,13 @@ button,select,input{font:inherit;color:inherit;min-width:0}button,.actions a{cur
           <button data-view="compute" aria-pressed="false">Cube / Vector</button>
         </nav><label class="snapshot">UB 分配快照<select id="frame"></select></label></div>
         <div id="map-view" data-view-panel="map">
-          <p id="snapshot-note"></p>
+          <div class="section-head address-toolbar">
+            <p id="snapshot-note"></p>
+            <form id="address-lookup" class="address-lookup">
+              <label>定位 UB 地址<input id="address-input" type="text" placeholder="0x2100 或 8448" required></label>
+              <button type="submit">定位字节</button><small id="address-error" role="status"></small>
+            </form>
+          </div>
           <div id="ub-empty" class="empty" hidden><strong id="ub-scope"></strong><button id="previous-addresses" hidden>查看前一份有地址的记录</button></div>
           <div id="map-content">
             <div class="section-head map-title"><div><h2>UB 地址分布</h2><p id="ub-total"></p></div><div class="actions"><button id="download-ub">下载 UB 图（PNG）</button></div></div>
@@ -72,7 +119,10 @@ button,select,input{font:inherit;color:inherit;min-width:0}button,.actions a{cur
             <div id="reuse-map"></div>
 
           </div>
-          <section id="gap-addresses" class="shape-panel"></section>
+          <section id="buffer-inspector" class="shape-panel" aria-label="缓冲区详情">
+            <div id="buffer-picker"></div>
+            <div id="gap-addresses"></div>
+          </section>
 
         </div>
         <section data-view-panel="tiles" hidden><h2>算子切块</h2><div id="tiling"></div></section>
@@ -80,14 +130,14 @@ button,select,input{font:inherit;color:inherit;min-width:0}button,.actions a{cur
           <section id="ram-panel" class="detail-block" hidden aria-label="RAM 单元">
             <div class="section-head"><div><h3 id="bg-title"></h3><p>每行 128 B，每格 8 B。点击格子查看字节。</p></div><div class="actions"><label>BG<select id="ram-bg"></select></label><label>深度<input id="ram-depth" type="number" min="0" max="1023" value="0" required></label><button id="ram-close">收起 RAM</button></div></div>
             <div id="ram-detail" class="ram-overview" tabindex="0" aria-label="BG 地址矩阵"></div>
-            <h4 id="word-title"></h4><div id="word-bytes" class="byte-grid"></div><div id="word-source" class="actions"></div>
+            <h4 id="word-title"></h4><div id="word-bytes" class="byte-grid" aria-label="选择一个字节"></div><div id="word-source"></div>
           </section>
         <details id="buffer-list" class="network-panel" open><summary>缓冲区明细</summary><div id="coverage-formula"></div><div class="table-scroll" tabindex="0" aria-label="缓冲区明细"><table class="buffer-table">
               <thead><tr><th>缓冲区</th><th>地址范围（终点不含）</th><th>大小</th><th>关联算子</th><th>原文</th></tr></thead><tbody id="records"></tbody>
             </table></div></details>
         <details id="network-panel" class="network-panel"><summary>查看日志中的网络结构</summary><div id="network-main"></div></details>
       </section>
-      <aside id="log-dialog" class="panel evidence" hidden aria-labelledby="log-title">
+      <dialog id="log-dialog" class="panel evidence" aria-labelledby="log-title">
         <div class="section-head"><h2 id="log-title">Mapper 日志原文</h2><button id="log-close">关闭</button></div>
         <label>全文查找<input id="log-keyword" type="search" maxlength="120" placeholder="例如 MMAD 或 0x2000"></label>
         <div class="actions"><small id="log-matches" role="status"></small><button id="match-prev">上一处</button><button id="match-next">下一处</button></div>
@@ -95,7 +145,7 @@ button,select,input{font:inherit;color:inherit;min-width:0}button,.actions a{cur
         <form id="jump-form" class="actions"><label>原文行号<input id="jump-line" type="number" min="1" required></label><button>跳转</button></form>
         <p id="log-window"></p><pre id="log-original" tabindex="0"></pre>
         <div class="actions"><button id="log-prev">上一段</button><button id="log-next">下一段</button></div>
-      </aside>
+      </dialog>
     </div>
   </section>
 </main>

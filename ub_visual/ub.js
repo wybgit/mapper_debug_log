@@ -164,6 +164,8 @@ function load(sample, parsed) {
   operatorId = null;
   tilingSelection = null;
   $("op-search").value = "";
+  $("address-input").value = "";
+  $("address-error").textContent = "";
   $("log-keyword").value = "";
   logMatches = [];
   closeLog();
@@ -228,8 +230,8 @@ const LOG_STAGES = [
   ["instructions", "指令生成"],
   ["parameters", "参数与 OM 生成"],
 ];
-let stagedLines, logStart = 0, logTarget = null, logMatches = [], logTrigger;
-let ramRecords = [], ramLayouts = new Map(), selectedWord = 0;
+let stagedLines, logStart = 0, logTarget = null, logMatches = [];
+let ramRecords = [], ramLayouts = new Map(), selectedWord = 0, selectedByte = 0;
 const LOG_PAGE = 140;
 const RAM_WORD = 8, RAM_COUNT = 16, RAM_DEPTH = 1024;
 const RAM_ROW = RAM_WORD * RAM_COUNT;
@@ -321,18 +323,15 @@ function openOriginal(line) {
   logTarget = Number.isInteger(line) && line >= 1 && line <= total ? line : null;
   logStart = logTarget ? Math.max(0, logTarget - 41) : 0;
   number.value = logTarget || 1;
-  const opening = $("log-dialog").hidden;
-  if (opening) logTrigger = document.activeElement;
-  $("log-dialog").hidden = false;
-  $("work-grid").classList.add("evidence-open");
+  const dialog = $("log-dialog");
+  const opening = !dialog.open;
+  if (opening) dialog.showModal();
   showLogPage();
   if (opening) (logTarget ? $("log-close") : $("log-keyword")).focus({preventScroll:true});
 }
 
-function closeLog(restoreFocus = false) {
-  $("log-dialog").hidden = true;
-  $("work-grid").classList.remove("evidence-open");
-  if (restoreFocus && logTrigger?.isConnected) logTrigger.focus({preventScroll:true});
+function closeLog() {
+  $("log-dialog").close();
 }
 
 function updateLogMatches() {
@@ -364,6 +363,13 @@ function ramLocation(address) {
           depth: Math.floor(offset / RAM_ROW), byte: offset % RAM_WORD};
 }
 
+function parseUbAddress(value) {
+  const text = value.trim();
+  if (!/^(?:0x[\da-f]+|\d+)$/i.test(text)) return null;
+  const address = Number(text);
+  return Number.isInteger(address) && address >= 0 && address < CAPACITY ? address : null;
+}
+
 function laneOffset(offset, ram) {
   return Math.floor(offset / RAM_ROW) * RAM_WORD +
     Math.min(RAM_WORD, Math.max(0, offset % RAM_ROW - ram * RAM_WORD));
@@ -378,6 +384,9 @@ function ramHead(parent, label) {
 function selectRam(address, move = false) {
   const location = ramLocation(address);
   selectedWord = address - location.byte;
+  selectedByte = address;
+  $("address-input").value = hex(address);
+  $("address-error").textContent = "";
   $("ram-bg").value = location.bg;
   $("ram-depth").value = Math.max(0, location.depth - 1);
   renderBgOverview();
@@ -454,14 +463,20 @@ function ramCell(address) {
     const owners = matching.filter(item => addr >= item.start && addr < item.end);
     if (owners.length > 1) return {state:"overlap", fill:"overlap", label:"多条记录"};
     if (gaps.some(item => addr >= item.start && addr < item.end)) return {state:"gap", fill:"gap", label:"间隙"};
-    if (owners.length) return {state:"allocated " + color(owners[0].type), fill:color(owners[0].type), label:typeName(owners[0].type)};
+    if (owners.length) {
+      const owner = owners[0], shape = ramLayouts.get(owner);
+      if (shape && shape.cTail > 0 && shape.cTail < shape.c0 && shapeAddress(owner, shape, addr)?.kind === "tail") {
+        return {state:"tail", fill:"tail", label:"尾通道空位"};
+      }
+      return {state:"allocated " + color(owner.type), fill:color(owner.type), label:typeName(owner.type)};
+    }
     return {state:"", fill:"none", label:"未记录"};
   });
   const state = slots.every(slot => slot.state === slots[0].state) ? slots[0].state : "mixed";
   return {matching, record, bytes, state, slots, gaps};
 }
 
-const RAM_PAINT = {input:"#4078bb", weight:"#2e8974", output:"#8867ac", para:"#b57547", other:"#667b87", gap:"#f2be5d", overlap:"#bdaccd", none:"#edf2f5"};
+const RAM_PAINT = {input:"#4078bb", weight:"#2e8974", output:"#8867ac", para:"#b57547", other:"#667b87", gap:"#f2be5d", overlap:"#bdaccd", tail:"#acbdca", none:"#edf2f5"};
 function ramWord(address, records, layouts) {
   const end = address + RAM_WORD;
   const matching = records.filter(record => record.start < end && record.end > address);
@@ -516,7 +531,8 @@ function renderRamDetail() {
         }
         word.setAttribute("aria-pressed", String(address === selectedWord));
         word.onclick = () => {
-          selectedWord = address;
+          selectedByte = selectedWord = address;
+          $("address-input").value = hex(address);
           for (const cell of detail.querySelectorAll(".ram-word")) cell.setAttribute("aria-pressed", String(cell === word));
           renderBytes();
           $("ram-depth").value = d;
@@ -540,24 +556,96 @@ function renderBytes() {
     " · " + hex(selectedWord) + "–" + hex(selectedWord + RAM_WORD - 1) + "（含末字节）";
   const grid = $("word-bytes"), sourcePanel = $("word-source");
   grid.replaceChildren();
-  sourcePanel.replaceChildren();
-  const {matching, gaps, slots} = ramCell(selectedWord);
+  const {slots} = ramCell(selectedWord);
   slots.forEach(({state, label}, offset) => {
-    const cell = addText(grid, "div", "", "byte " + state);
-    addText(cell, "strong", hex(selectedWord + offset));
+    const address = selectedWord + offset;
+    const cell = addText(grid, "button", "", "byte " + state);
+    cell.setAttribute("aria-pressed", String(address === selectedByte));
+    addText(cell, "strong", hex(address));
     addText(cell, "small", label);
+    cell.onclick = () => {
+      selectedByte = address;
+      $("address-input").value = hex(address);
+      for (const byte of grid.children) byte.setAttribute("aria-pressed", String(byte === cell));
+      renderByteEvidence();
+    };
   });
-  for (const item of matching) {
-    originalButton(sourcePanel, item.line, (operators.names.get(item.node) || "#" + item.node) + " · " + typeName(item.type) + " · " + hex(item.start) + " 至 " + hex(item.end) + "（不含）");
-    sourcePanel.append(document.createElement("br"));
+  renderByteEvidence();
+}
+
+function renderByteEvidence() {
+  const sourcePanel = $("word-source");
+  sourcePanel.replaceChildren();
+  const {byte} = ramLocation(selectedByte);
+  const owners = ramRecords.filter(record => record.start <= selectedByte && selectedByte < record.end);
+  addText(sourcePanel, "h4", hex(selectedByte) + " · 单元内第 " + byte + " 字节（从 0 开始）");
+  if (!owners.length) {
+    addText(sourcePanel, "p", "当前快照与算子范围未列出覆盖此字节的缓冲区。");
+    if (operatorId !== "all" && activeFrame?.records.some(record => record.start <= selectedByte && selectedByte < record.end)) {
+      const button = addText(sourcePanel, "button", "在全部算子中查看此地址");
+      button.onclick = () => {
+        const address = selectedByte;
+        operatorId = "all";
+        listOperators();
+        render();
+        selectRam(address, true);
+      };
+    }
+    return;
   }
-  if (gaps.length) originalButton(sourcePanel, gaps[0].line, "查看间隙日志原文");
-  else if (!matching.length) addText(sourcePanel, "small", "当前记录没有覆盖这个存储格。");
+  if (owners.length > 1) addText(sourcePanel, "p", owners.length + " 个缓冲区的地址在此重叠。");
+  for (const record of owners) {
+    const item = ramLayouts.get(record);
+    const coords = item && shapeAddress(record, item, selectedByte);
+    const row = addText(sourcePanel, "div", "", "address-record");
+    addText(row, "strong", (operators.names.get(record.node) || "#" + record.node) + " · " + typeName(record.type));
+    addText(row, "p", "[" + hex(record.start) + ", " + hex(record.end) + ") · 缓冲区内偏移 " + bytesText(selectedByte - record.start));
+    const actions = addText(row, "div", "", "actions");
+    for (const ref of record.refs) {
+      originalButton(actions, ref.line, (operators.names.get(ref.node) || "#" + ref.node) + " " + typeName(ref.type) + " · L" + ref.line);
+    }
+    if (!coords) {
+      addText(row, "p", "此记录缺少可核对的 Shape5D 坐标。");
+      continue;
+    }
+    const prefix = "H[" + coords.h + "] · N[" + coords.n + "] · C1[" + coords.c1 + "]";
+    addText(row, "p", coords.kind === "gap" ? prefix + " · 槽末间隙第 " + (coords.gapOffset + 1) + " / " + coords.gapSize + " 字节" :
+      prefix + " · W[" + coords.w + "] · C0[" + coords.c0 + "] · 元素内偏移 " + bytesText(coords.elementByte) +
+      (coords.kind === "tail" ? " · 尾通道空位" : ""));
+    originalButton(actions, item.line, coords.kind === "gap" ? "查看间隙日志原文" : "核对 Shape5D 原文");
+    const view = addText(actions, "button", "在 Shape5D 行图查看");
+    view.onclick = () => {
+      switchView("map");
+      selectBuffer(record, {address:selectedByte, keepRam:true});
+      $("gap-addresses").scrollIntoView({block:"nearest"});
+    };
+  }
 }
 
 const SHAPE_BYTES = {S8:1, F16:2, S16:2};
 function layoutSpan(item) {
   return item.w * item.c0 * (SHAPE_BYTES[item.dtype] || 1);
+}
+
+function shapeAddress(record, item, address) {
+  if (address < record.start || address >= record.end) return null;
+  const offset = address - record.start;
+  const rowOffset = offset % item.rowPitch;
+  const batchOffset = rowOffset % item.batchPitch;
+  const groupOffset = batchOffset % item.pitch;
+  const h = Math.floor(offset / item.rowPitch);
+  const n = Math.floor(rowOffset / item.batchPitch);
+  const c1 = Math.floor(batchOffset / item.pitch);
+  const span = layoutSpan(item);
+  if (groupOffset >= span) {
+    return {h, n, c1, kind:"gap", gapOffset:groupOffset - span, gapSize:item.pitch - span};
+  }
+  const element = SHAPE_BYTES[item.dtype];
+  const pixel = item.pixelPitch / 8;
+  const w = Math.floor(groupOffset / pixel);
+  const c0 = Math.floor((groupOffset % pixel) / element);
+  const tail = c1 === item.c1 - 1 && item.cTail > 0 && c0 >= item.cTail;
+  return {h, n, c1, w, c0, elementByte:groupOffset % element, kind:tail ? "tail" : "data"};
 }
 
 function layoutMemory(item) {
@@ -576,15 +664,13 @@ function bytesText(value) {
   return value.toLocaleString("zh-CN") + " B";
 }
 
-function showMemoryFormula(parent, record, item) {
+function showMemoryFormula(parent, record, item, size) {
   const calc = addText(parent, "details", "", "memory-formula");
-  calc.open = true;
-  addText(calc, "summary", "内存大小怎么算");
+  addText(calc, "summary", "内存计算公式与代入值");
   const allocation = record.end - record.start;
   addText(calc, "p", "ATC 分配大小 = 结束地址 − 起始地址 = " + hex(record.end) + " − " +
     hex(record.start) + " = " + bytesText(allocation) + "。结束地址不计入。");
   if (!item) return;
-  const size = layoutMemory(item);
   const {h, n, c1, w, c0, pitch} = item;
   const terms = addText(calc, "dl", "");
   const lines = [
@@ -610,6 +696,27 @@ function showMemoryFormula(parent, record, item) {
   const pieces = size.data === null ? [size.slots * size.span, size.padding] : [size.data, size.tail, size.padding];
   addText(calc, "p", pieces.map(bytesText).join(" + ") + " = " + bytesText(size.total) +
     " · 与 ATC 的地址范围" + (size.total === allocation ? "一致" : "相差 " + bytesText(Math.abs(size.total - allocation))) + "。");
+}
+
+function showMemoryBreakdown(parent, size) {
+  const parts = size.data === null
+    ? [["组内跨度", size.slots * size.span, "data"], ["组末间隙", size.padding, "gap"]]
+    : [["有效数据", size.data, "data"], ["尾通道空位", size.tail, "tail"], ["组末间隙", size.padding, "gap"]];
+  const section = addText(parent, "section", "", "buffer-breakdown");
+  addText(section, "h4", "整段包含什么");
+  const bar = addText(section, "div", "", "memory-stack");
+  bar.setAttribute("aria-label", parts.map(([label, amount]) => label + " " + bytesText(amount)).join("，"));
+  const key = addText(section, "ul", "", "memory-parts");
+  for (const [label, amount, kind] of parts) {
+    if (amount > 0) {
+      const segment = addText(bar, "span", "", "memory-" + kind);
+      segment.style.flexGrow = amount;
+      segment.title = label + " " + bytesText(amount);
+    }
+    const item = addText(key, "li", "", "memory-" + kind);
+    addText(item, "span", label);
+    addText(item, "strong", bytesText(amount));
+  }
 }
 
 function recordLayout(record, frame, layoutIndex) {
@@ -681,14 +788,19 @@ function showCompute(name, layouts) {
   }
 }
 
-function showGaps(record, id) {
+function renderBufferInspector(record, id, address) {
   const panel = $("gap-addresses");
   panel.replaceChildren();
-  addText(panel, "h3", record ? typeName(record.type) + " · " + hex(record.start) : "Shape5D 布局");
+  const header = addText(panel, "div", "", "section-head buffer-heading");
+  const identity = addText(header, "div", "");
+  addText(identity, "h3", record ? typeName(record.type) + "缓冲区" : "缓冲区详情");
   const item = ramLayouts.get(record);
   if (record) {
-    addText(panel, "p", "[" + hex(record.start) + ", " + hex(record.end) + ") · " + kib(record.end - record.start));
-    const actions = addText(panel, "div", "", "actions");
+    addText(identity, "p", "[" + hex(record.start) + ", " + hex(record.end) + ")", "buffer-range");
+    const total = addText(header, "div", "", "buffer-total");
+    addText(total, "small", "ATC 分配");
+    addText(total, "strong", bytesText(record.end - record.start));
+    const actions = addText(panel, "div", "", "actions buffer-actions");
     originalButton(actions, record.line, "分配原文");
     const locate = addText(actions, "button", "查看缓冲区起点");
     locate.onclick = () => selectRam(record.start, true);
@@ -713,12 +825,20 @@ function showGaps(record, id) {
     }
     return;
   }
-  const bytes = layoutSpan(item), gap = item.pitch - bytes, element = SHAPE_BYTES[item.dtype];
-  addText(panel, "h4", "Shape5D · 单行通道组");
-  addText(panel, "p", "每行 " + item.c1 + " 个通道组 · C1Pitch " + item.pitch + " B · 每组 " + bytes + " B 数据跨度 + " + gap + " B 间隙", "shape-summary");
-  addText(panel, "p", item.dtype + " · " + item.axisOrder.replace("MEM_AXIS_", "") + " · interval " +
-    (item.interval == null ? "未知" : item.interval ? "开启" : "关闭") + " · 行距 " + item.rowPitch + " B");
-  const controls = addText(panel, "div", "", "shape-controls");
+  const size = layoutMemory(item);
+  showMemoryBreakdown(panel, size);
+  renderShapeRow(panel, record, item, size, address);
+  showMemoryFormula(panel, record, item, size);
+}
+
+function renderShapeRow(panel, record, item, size, address) {
+  const {span:bytes, gap, element} = size;
+  const section = addText(panel, "section", "", "buffer-layout");
+  const head = addText(section, "div", "", "section-head");
+  const wording = addText(head, "div", "");
+  addText(wording, "h4", "一行数据怎么排");
+  addText(wording, "p", item.c1 + " 个通道组 · 组起点间距（C1Pitch）" + item.pitch + " B");
+  const controls = addText(head, "div", "", "shape-controls");
   function coordinate(container, name, limit) {
     const field = addText(addText(container, "label", name + "（0–" + (limit - 1) + "）"), "input", "");
     Object.assign(field, {type:"number", min:0, max:limit-1, value:0, required:true});
@@ -727,24 +847,38 @@ function showGaps(record, id) {
   }
   const h = coordinate(controls, "行 H", item.h), n = coordinate(controls, "批次 N", item.n);
   if (item.n === 1) n.parentElement.hidden = true;
-  const row = addText(panel, "div", "");
-  const advanced = addText(panel, "details", "");
-  addText(advanced, "summary", "定位单个通道与字节");
+  const row = addText(section, "div", "");
+  const advanced = addText(section, "details", "");
+  addText(advanced, "summary", "查看 Shape5D 参数与单字节地址");
+  addText(advanced, "p", item.dtype + " · " + item.axisOrder.replace("MEM_AXIS_", "") + " · interval " +
+    (item.interval == null ? "未知" : item.interval ? "开启" : "关闭") + " · 行距 " + item.rowPitch + " B");
   const coords = addText(advanced, "div", "", "shape-controls");
   const c1 = coordinate(coords, "通道组 C1", item.c1), w = coordinate(coords, "位置 W", item.w),
     c0 = coordinate(coords, "组内通道 C0", item.c0);
-  const channelInfo = addText(panel, "div", "");
+  const elementByte = coordinate(coords, "元素内字节", element);
+  elementByte.parentElement.hidden = element === 1;
+  const origin = Number.isInteger(address) ? shapeAddress(record, item, address) : null;
+  if (origin) {
+    h.value = origin.h;
+    n.value = origin.n;
+    c1.value = origin.c1;
+    w.value = origin.w ?? 0;
+    c0.value = origin.c0 ?? 0;
+    elementByte.value = origin.elementByte ?? 0;
+    advanced.open = origin.kind !== "gap";
+  }
+  const channelInfo = addText(advanced, "div", "");
   const addressInfo = addText(advanced, "div", "");
   function update() {
     row.replaceChildren();
     channelInfo.replaceChildren();
     addressInfo.replaceChildren();
-    if ([h,n,c1,w,c0].some(field => !field.validity.valid)) {
+    if ([h,n,c1,w,c0,elementByte].some(field => !field.validity.valid)) {
       addText(row, "p", "请输入范围内的整数下标。");
       return;
     }
     const rowStart = record.start + h.valueAsNumber * item.rowPitch + n.valueAsNumber * item.batchPitch;
-    addText(row, "p", "H[" + h.value + "] · [" + hex(rowStart) + ", " + hex(rowStart + item.batchPitch) + ") · 点击色块查看地址");
+    addText(row, "p", "第 " + h.value + " 行 · [" + hex(rowStart) + ", " + hex(rowStart + item.batchPitch) + ")", "buffer-range");
     const scroll = addText(row, "div", "", "shape-scroll");
     const strip = addText(scroll, "div", "", "shape-groups");
     const first = Math.floor(c1.valueAsNumber / 24) * 24;
@@ -772,19 +906,23 @@ function showGaps(record, id) {
       }
     }
     const slot = rowStart + c1.valueAsNumber * item.pitch;
-    const legend = addText(row, "p", "淡紫色为组内数据跨度。", "shape-legend");
+    const legend = addText(row, "p", "每组数据跨度 " + bytes + " B", "shape-legend");
     if (gap) {
       const jump = addText(legend, "button", gap + " B 槽末间隙 · " + hex(slot + bytes), "gap-jump gap-key swatch");
       jump.onclick = () => selectRam(slot + bytes, true);
-    } else addText(legend, "span", " 槽末间隙为 0 B。");
-    const addr = slot + w.valueAsNumber * item.pixelPitch / 8 + c0.valueAsNumber * element;
+    } else addText(legend, "span", " · 槽末间隙为 0 B" + (item.interval ? "（interval 已开启）" : ""));
+    const addr = slot + w.valueAsNumber * item.pixelPitch / 8 + c0.valueAsNumber * element + elementByte.valueAsNumber;
     const tail = c1.valueAsNumber === item.c1 - 1 && item.cTail > 0 && item.cTail < item.c0 ? item.cTail : item.c0;
     addText(channelInfo, "h4", "C1 第 " + c1.value + " 组 · W[" + w.value + "] 的 C0 通道槽");
     const lanes = addText(channelInfo, "div", "", "shape-controls");
     for (let i = 0; i < Math.min(item.c0, 32); i++) {
       const chip = addText(lanes, "button", "C0 " + i + (i >= tail ? " · 尾部空位" : ""), i >= tail ? "shape-tail" : "");
       chip.setAttribute("aria-pressed", String(i === c0.valueAsNumber));
-      chip.onclick = () => { c0.value = i; update(); selectRam(slot + w.valueAsNumber * item.pixelPitch / 8 + i * element, true); };
+      chip.onclick = () => {
+        c0.value = i;
+        update();
+        selectRam(slot + w.valueAsNumber * item.pixelPitch / 8 + i * element + elementByte.valueAsNumber, true);
+      };
     }
     if (tail < item.c0) addText(channelInfo, "p", "每个位置有 " + tail + " 个有效通道、" + (item.c0 - tail) + " 个组内尾部空位。");
     const location = ramLocation(addr);
@@ -793,7 +931,6 @@ function showGaps(record, id) {
     locate.onclick = () => selectRam(addr, true);
   }
   update();
-  showMemoryFormula(panel, record, item);
 }
 
 function tiles(parent, label, parts) {
@@ -1073,25 +1210,57 @@ function render() {
     }
   }
   renderReuse(records, scoped);
+  renderBufferPicker(records);
   if (records.length) {
     renderRamOverview();
     const initial = records.find(record => ["3", "output"].includes(record.type) && ramLayouts.has(record)) ||
       records.find(record => ["3", "output"].includes(record.type)) || records[0];
     selectBuffer(initial);
-  } else showGaps(null, opId);
+  } else renderBufferInspector(null, opId);
 }
 
-function selectBuffer(record) {
+function renderBufferPicker(records) {
+  const picker = $("buffer-picker");
+  picker.replaceChildren();
+  picker.hidden = !records.length;
+  if (!records.length) return;
+  if (records.length > 6) {
+    const label = addText(picker, "label", "选择缓冲区（共 " + records.length + " 个）");
+    const select = addText(label, "select", "");
+    select.id = "buffer-select";
+    for (const record of records) {
+      const owner = operators.names.get(record.node) || "#" + record.node;
+      select.add(new Option(owner + " · " + typeName(record.type) + " · " + hex(record.start) +
+        " · " + kib(record.end - record.start), record.line));
+    }
+    select.onchange = () => selectBuffer(records[select.selectedIndex]);
+    return;
+  }
+  const choices = addText(picker, "div", "", "buffer-choices");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "选择缓冲区");
+  for (const record of records) {
+    const button = addText(choices, "button", "", "buffer-choice " + color(record.type));
+    button.dataset.buffer = record.line;
+    button.setAttribute("aria-controls", "gap-addresses");
+    addText(button, "span", typeName(record.type), "swatch");
+    addText(button, "small", hex(record.start) + " · " + kib(record.end - record.start));
+    button.onclick = () => selectBuffer(record);
+  }
+}
+
+function selectBuffer(record, {address, keepRam = false} = {}) {
   selected = record.line;
+  if ($("buffer-select")) $("buffer-select").value = String(selected);
   const controls = $("analysis").querySelectorAll("[data-buffer]");
   for (const control of controls) {
     const active = Number(control.dataset.buffer) === selected;
     if (control.tagName === "BUTTON") control.setAttribute("aria-pressed", String(active));
     else control.classList.toggle("selected", active);
   }
-  $("ram-panel").hidden = true;
+  if (!keepRam) $("ram-panel").hidden = true;
   renderBgOverview();
-  showGaps(record, Number(operatorId));
+  renderBufferInspector(record, Number(operatorId), address);
 }
 
 function renderReuse(records, scoped) {
@@ -1167,7 +1336,7 @@ function downloadUb() {
     }
   }
   ctx.fillStyle = "#182f3b";
-  ctx.fillText("输入 蓝  /  权重 绿  /  输出 紫  /  参数 棕  /  间隙 黄  /  多条地址记录 浅紫", 16, canvas.height - 12);
+  ctx.fillText("输入 蓝  /  权重 绿  /  输出 紫  /  参数 棕  /  间隙 黄  /  尾通道空位 灰蓝  /  多条地址记录 浅紫", 16, canvas.height - 12);
   canvas.toBlob(blob => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -1180,7 +1349,7 @@ function downloadUb() {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = {parseLog, recordLayout, layoutMemory, groupRecords, unionSize, splitBank, ramLocation, laneOffset, ramWord, stageIndex};
+  module.exports = {parseLog, recordLayout, layoutMemory, shapeAddress, parseUbAddress, groupRecords, unionSize, splitBank, ramLocation, laneOffset, ramWord, stageIndex};
 } else if (typeof document === "undefined") {
   importScripts("operators.js");
   self.onmessage = event => {
@@ -1206,17 +1375,27 @@ if (typeof module !== "undefined") {
   $("match-next").onclick = () => moveLogMatch(1);
   $("log-prev").onclick = () => { logStart = Math.max(0, logStart - LOG_PAGE); showLogPage(); };
   $("log-next").onclick = () => { logStart += LOG_PAGE; showLogPage(); };
-  $("log-close").onclick = () => closeLog(true);
-  $("log-dialog").onkeydown = event => { if (event.key === "Escape") closeLog(true); };
+  $("log-close").onclick = closeLog;
   $("download-ub").onclick = downloadUb;
   $("debug-open").onclick = () => openOriginal();
   $("ram-close").onclick = () => { $("ram-panel").hidden = true; };
+  $("address-lookup").onsubmit = event => {
+    event.preventDefault();
+    const address = parseUbAddress($("address-input").value);
+    if (address === null) {
+      $("address-error").textContent = "请输入 0x0–0xFFFFF 的十六进制地址，或对应的十进制整数。";
+      return;
+    }
+    selectRam(address, true);
+  };
+  $("address-input").oninput = () => { $("address-error").textContent = ""; };
   for (let i = 0; i < 8; i++) $("ram-bg").add(new Option("BG" + i, i));
   $("ram-bg").onchange = () => selectBg(Number($("ram-bg").value));
   $("ram-depth").oninput = () => {
     const depth = $("ram-depth").valueAsNumber;
     if (!Number.isInteger(depth) || depth < 0 || depth >= RAM_DEPTH) return;
-    selectedWord = Number($("ram-bg").value) * BANK + depth * RAM_ROW;
+    selectedByte = selectedWord = Number($("ram-bg").value) * BANK + depth * RAM_ROW;
+    $("address-input").value = hex(selectedByte);
     focusDepth();
     renderBytes();
   };

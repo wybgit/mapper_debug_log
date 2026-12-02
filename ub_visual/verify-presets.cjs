@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const {parseOperators} = require("./operators");
-const {parseLog, recordLayout, layoutMemory, groupRecords, unionSize} = require("./ub");
+const {parseLog, recordLayout, layoutMemory, shapeAddress, groupRecords, unionSize} = require("./ub");
 
 const cases = [
   ["gap-c8", 32], ["gap-w33", 24], ["no-gap-c64", 0], ["tiles-small"], ["tiles-large"],
@@ -37,6 +37,12 @@ for (const [id, expected] of cases) {
     const f16 = layoutMemory(recordLayout(copy, frame, operators.layouts));
     assert.deepEqual([s8.data, s8.tail, s8.padding, s8.total], [9216, 7168, 2048, 18432]);
     assert.deepEqual([f16.element, f16.data, f16.tail, f16.padding, f16.total], [2, 18432, 6144, 0, 24576]);
+    const shape = recordLayout(conv, frame, operators.layouts);
+    assert.deepEqual(shapeAddress(conv, shape, 0x2107), {h:0,n:0,c1:0,kind:"gap",gapOffset:7,gapSize:32});
+    assert.deepEqual(shapeAddress(conv, shape, 0x2121), {h:0,n:0,c1:1,w:0,c0:1,elementByte:0,kind:"tail"});
+    assert.equal(shapeAddress(conv, shape, conv.end), null);
+    assert.deepEqual(shapeAddress(copy, recordLayout(copy, frame, operators.layouts), copy.start + 9),
+      {h:0,n:0,c1:0,w:1,c0:0,elementByte:1,kind:"data"});
   }
   if (id === "interval-w36" || id === "wide-gap-w29") {
     const record = frame.records.find(item => item.node === 1 && item.type === "output");

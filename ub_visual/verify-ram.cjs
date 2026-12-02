@@ -1,6 +1,11 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const {ramLocation, laneOffset, ramWord, stageIndex} = require("./ub");
+const {ramLocation, parseUbAddress, laneOffset, ramWord, stageIndex} = require("./ub");
+
+assert.equal(parseUbAddress(" 0x2107 "), 0x2107);
+assert.equal(parseUbAddress("8455"), 0x2107);
+assert.equal(parseUbAddress("0xFFFFF"), 0xFFFFF);
+for (const value of ["0x100000", "0xGG", "-1", "3.5", "1e2", ""]) assert.equal(parseUbAddress(value), null);
 
 assert.deepEqual(ramLocation(0x78), {bg: 0, ram: 15, depth: 0, byte: 0});
 assert.deepEqual(ramLocation(0x80), {bg: 0, ram: 0, depth: 1, byte: 0});
